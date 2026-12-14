@@ -1,0 +1,174 @@
+"""版本快照与历史：结构化状态、history.json、母版只读校验。
+
+用法：
+    python scripts/deck_state.py record --pptx work/deck.pptx --work work --label "v1 骨架"
+    python scripts/deck_state.py list --work work
+    python scripts/deck_state.py show --work work --version 2
+    python scripts/deck_state.py verify --pptx work/deck.pptx --work work
+返回：
+    record 输出 {version, snapshot, pages, sha256}
+说明：
+    快照只记录页级文本、几何、图片哈希、备注与母版哈希，不复制二进制；
+    每次编辑前拿母版哈希做基线，编辑后必须一致，否则判定“改坏母版”。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import common
+from common import sha256_json, write_json
+
+from pptx import Presentation
+
+EMU = 12700
+
+
+def master_digest(prs):
+    parts = []
+    for part in prs.part.package.iter_parts():
+        name = str(part.partname)
+        if "slideMaster" in name or "slideLayout" in name or "theme" in name:
+            parts.append(name + ":" + hashlib.sha256(part.blob).hexdigest()[:16])
+    return hashlib.sha256(("|".join(sorted(parts))).encode("utf-8")).hexdigest()
+
+
+def snapshot_deck(path):
+    prs = Presentation(str(path))
+    pages = []
+    for idx, slide in enumerate(prs.slides, start=1):
+        shapes = []
+        for sh in slide.shapes:
+            entry = {
+                "name": sh.name,
+                "type": str(sh.shape_type),
+                "left": round(sh.left / EMU, 1),
+                "top": round(sh.top / EMU, 1),
+                "width": round(sh.width / EMU, 1),
+                "height": round(sh.height / EMU, 1),
+            }
+            if sh.has_text_frame:
+                entry["text"] = [p.text for p in sh.text_frame.paragraphs]
+                entry["font_sizes"] = sorted(
+                    {round(r.font.size.pt, 1) for p in sh.text_frame.paragraphs for r in p.runs if r.font.size}
+                )
+            if "PICTURE" in str(sh.shape_type):
+                entry["image_sha256"] = hashlib.sha256(sh.image.blob).hexdigest()
+            if getattr(sh, "has_table", False):
+                entry["table"] = {
+                    "rows": len(sh.table.rows),
+                    "cols": len(sh.table.columns),
+                    "cells": [[c.text for c in row.cells] for row in sh.table.rows],
+                }
+            shapes.append(entry)
+        notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
+        page_entry = {"index": idx, "layout": slide.slide_layout.name, "shapes": shapes, "notes": notes}
+        page_entry["page_sha256"] = sha256_json({"shapes": shapes, "notes": notes, "layout": page_entry["layout"]})
+        pages.append(page_entry)
+    return {
+        "slide_size": [round(prs.slide_width / EMU, 1), round(prs.slide_height / EMU, 1)],
+        "page_count": len(pages),
+        "pages": pages,
+        "master_sha256": master_digest(prs),
+        "sha256": sha256_json(pages),
+    }
+
+
+def load_history(work):
+    path = Path(work) / "history.json"
+    if path.exists():
+        return common.read_json(path)
+    return {"versions": [], "baseline_master_sha256": None}
+
+
+def record(work, pptx, label, meta=None):
+    work = Path(work)
+    snap_dir = work / "snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap = snapshot_deck(pptx)
+    history = load_history(work)
+    version = len(history["versions"]) + 1
+    if history.get("baseline_master_sha256") is None:
+        history["baseline_master_sha256"] = snap["master_sha256"]
+    entry = {
+        "version": version,
+        "label": label,
+        "page_count": snap["page_count"],
+        "sha256": snap["sha256"],
+        "master_sha256": snap["master_sha256"],
+        "pptx_sha256": common.sha256_file(pptx),
+        "snapshot": "snapshots/state_v%d.json" % version,
+        "master_unchanged": snap["master_sha256"] == history["baseline_master_sha256"],
+    }
+    if meta:
+        entry["ops"] = meta.get("ops", [])
+        entry["target_pages"] = meta.get("target_pages", [])
+    write_json(work / entry["snapshot"], snap)
+    backup = snap_dir / ("deck_v%d.pptx" % version)
+    shutil.copyfile(pptx, backup)
+    entry["pptx_backup"] = "snapshots/deck_v%d.pptx" % version
+    history["versions"].append(entry)
+    write_json(work / "history.json", history)
+    write_json(work / "deck_snapshot.json", snap)
+    return entry
+
+
+def verify(pptx, work):
+    history = load_history(work)
+    snap = snapshot_deck(pptx)
+    baseline = history.get("baseline_master_sha256")
+    return {
+        "ok": baseline is None or snap["master_sha256"] == baseline,
+        "master_sha256": snap["master_sha256"],
+        "baseline": baseline,
+        "page_count": snap["page_count"],
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("record")
+    r.add_argument("--pptx", required=True)
+    r.add_argument("--work", default="work")
+    r.add_argument("--label", default="")
+    l = sub.add_parser("list")
+    l.add_argument("--work", default="work")
+    s = sub.add_parser("show")
+    s.add_argument("--work", default="work")
+    s.add_argument("--version", type=int, required=True)
+    v = sub.add_parser("verify")
+    v.add_argument("--pptx", required=True)
+    v.add_argument("--work", default="work")
+    args = ap.parse_args()
+
+    work = Path(args.work).resolve()
+    if args.cmd == "record":
+        entry = record(work, args.pptx, args.label)
+        print(json.dumps(entry, ensure_ascii=False))
+        return 0
+    if args.cmd == "list":
+        history = load_history(work)
+        print(json.dumps({"versions": history["versions"], "baseline": history.get("baseline_master_sha256")}, ensure_ascii=False))
+        return 0
+    if args.cmd == "show":
+        path = work / ("snapshots/state_v%d.json" % args.version)
+        if not path.exists():
+            common.die("版本不存在：%s" % path, 2)
+        snap = common.read_json(path)
+        print(json.dumps({"version": args.version, "page_count": snap["page_count"], "sha256": snap["sha256"]}, ensure_ascii=False))
+        return 0
+    report = verify(args.pptx, work)
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

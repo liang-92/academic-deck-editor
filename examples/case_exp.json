@@ -1,0 +1,14 @@
+{
+ "case_id": "example_exp_group_meeting",
+ "task": "academic_deck_editor",
+ "title": "纳米TiO/生物炭复合材料的制备及其光催化降解性能",
+ "material": "../selftest/_fixtures/papers/experimental.pdf",
+ "template": "../selftest/_fixtures/template.pptx",
+ "venue": "课题组组会",
+ "deck": {"audience": "group_meeting", "max_pages": 8, "lang": "zh"},
+ "edits": [
+  {"op": "retitle", "page": 2, "text": "1 研究背景与问题"},
+  {"op": "set_notes", "page": 1, "transition": "先交代这是一次组会进度汇报", "emphasis": "本版只保留能落到证据页的内容", "backup": "细节留在论文正文第 1 节"},
+  {"op": "compress", "page": 3, "max_chars": 42, "max_bullets": 3}
+ ]
+}

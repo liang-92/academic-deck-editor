@@ -1,0 +1,24 @@
+{
+  "bounds_violations": [],
+  "checks": {
+    "bounds": true,
+    "fonts": true,
+    "images": true,
+    "page_count": true
+  },
+  "font_substitution": [],
+  "fonts_expected": [
+    "Calibri"
+  ],
+  "fonts_in_pdf": [
+    "ArialMT",
+    "Calibri",
+    "MicrosoftYaHei"
+  ],
+  "image_mismatch_pages": [],
+  "method": "powerpoint_com",
+  "ok": true,
+  "overflow_pages": [],
+  "pages": 6,
+  "pdf_sha256": "fe1eeb69e981bdfe09a7228518312a71f8ffa0fcbefb56a25bb06a38d3a64b6e"
+}
