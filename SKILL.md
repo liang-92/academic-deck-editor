@@ -19,7 +19,7 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 1. 有 `starting_deck` 时先导入：`python scripts/starting_deck.py --case case.json --work work`
 
-   读页序与文本，算逐页签名，诊断页边、标题宽度、字号、页脚、文本框；只改几何字号，不碰文字备注。写 `import_report.json`：签名 pass、`layout_changes`、逐页前后问题、`page_hashes`、母版前后。`--only-page N` 只改目标页，其余页 structure/XML 不变；`--finalize` 复核导出签名。
+   读页序与文本，算逐页签名，诊断页边、标题宽度、字号、页脚、文本框；只改几何字号，不碰文字备注。写 `import_report.json`：签名 pass、`layout_changes`、逐页前后问题、`page_hashes`、母版前后。`--only-page N` 只改目标页，其余页 structure/XML 不变；`--finalize` 复核导出签名。一键路径导入后继续执行 `case["edits"]`，不再把结果标成 `STARTING_DECK_IMPORT_ONLY`；实际生效条数写 `edit_apply`。
 
 2. 无 `starting_deck` 时建索引与骨架：`python scripts/material_index.py --case case.json --work work`
 
@@ -27,7 +27,7 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 3. 逐条改：`python scripts/edit_page.py --work work --ops ops.json`
 
-   9 种 op：retitle/compress/expand/set_notes/move_page/reorder/delete_page/insert_chart/change_language；丢数字拒绝；`set_notes` 受 `notes_char_limit` 约束。
+   9 种 op：retitle/compress/expand/set_notes/move_page/reorder/delete_page/insert_chart/change_language；丢数字拒绝；`set_notes` 受 `notes_char_limit` 约束。`compress`/`expand` 遇到目标页无正文占位符或占位符为空时，在标题下方补 `T_body_fallback` 文本框继续执行，并在 `edit_log` 记 `fallback=TEXTBOX_INSERTED`；没有可压缩要点才明确 `skipped` 并写原因，不只报 `BODY_SHAPE_MISSING` 就结束。
 
    自然语言入口：`edit_page.py --work work --instruction "把第 2 页标题改成“机制：氧空位…”"`。`nl_parse.py` 映射到 9 种 op；<0.7 返回 `LOW_CONFIDENCE`，缺页号/越界/缺锚点返回 `PAGE_REQUIRED/PAGE_OUT_OF_RANGE/PARAM_REQUIRED`；低置信度不执行、不改版本。`--per-op` 每条指令单独记一版，ops 带 `instruction/page/element`。
 
@@ -39,7 +39,7 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 6. 导出核对：`python scripts/export_verify.py --work work`
 
-   三级渲染链：平台 `office-renderer` → 本机 `soffice` → PowerPoint COM。`environment` 写 `renderer_chain/platform_office_renderer/local_soffice/powerpoint_com/selected/attempts`。核对页数、字体、图片/矢量图、文字出界；平台与 LibreOffice 用 `vector_tolerant` 图片校验。
+   三级渲染链：平台 `office-renderer` → 本机 `soffice` → PowerPoint COM。`environment` 写 `renderer_chain/platform_office_renderer/local_soffice/powerpoint_com/selected/attempts`。核对页数、字体、图片/矢量图、文字出界；平台与 LibreOffice 用 `vector_tolerant` 图片校验。PDF 成功后从第一页渲染 `preview.png`，`preview_ok=false` 不算真实预览；`renderer_is_stub=true` 只算桩，不能当平台真机证据。
 
 7. 收口：`make_result.py --case case.json --work work`；再 `contract_guard.py --case case.json --result work/result.json`。
 
@@ -49,19 +49,19 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 `work/` 下 `deck.pptx`、`deck.pdf`、`result.json`、`page_plan.json`、`paper_index.json`、`history.json`、`snapshots/`、`diff_v*.json`、`export_verify.json`、`fit_report.json`、`import_report.json`。
 
-`result.json`：`status/version/pages[]/versions[]/failures/limits/environment/import/time/typography`。导入模式加 `STARTING_DECK_IMPORT_ONLY`。
+`result.json`：`status/version/page_count/planned_page_count/pdf_page_count/page_count_source/pages[]/versions[]/failures/limits/environment/import/time/typography/preview_path/edit_apply`。`page_count` 从最终 PDF 实际页数读，PDF 页数与计划页数不一致记 `PAGE_COUNT_MISMATCH`、`status=partial`。导入模式仅在 `edits` 为空时加 `STARTING_DECK_IMPORT_ONLY`；有 `edits` 时写实际生效数，未全生效记 `EDIT_OPS_REJECTED` 或 `EDIT_PIPELINE_FAILED`，`status=partial`。
 
 ## 失败与降级
 
 - PDF：无密码加密 `failed/PDF_ENCRYPTED`；有正确 `paper_password` 正常；无文字层 `failed/PDF_NO_TEXT`。
 - 渲染全缺：`partial/NO_RENDERER`，pptx 交付，不伪造成功。
 - 无中文字体：原文留 `notes`/`source_text`，幻灯片英文同论点，断言 `notes_cjk==source_cjk`。
-- 模板缺占位符：自建文本框记 `deviations`；单条失败只进 `rejected`。
+- 模板缺占位符：自建 `T_body_fallback` 文本框记 `deviations`；单条失败只进 `rejected`，并写 `skipped` 原因。
 
 ## 自查
 
 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest`
 
-9 项 `case_exp_12p`、`case_review_10p`、`case_theory_14p`、`edge_page_limit_4`、`revert_to_v1`、`edge_encrypted_pdf`、`determinism_rerun`、`isolation_and_trace`（5 子检查：`edit_applied`、`isolation_p1`、`isolation_p2`、`isolation_p3`、`trace_ok`）、`nl_instruction_parse`（9 op 全覆盖/低置信度拒绝/端到端回溯）。
+11 项：`case_exp_12p`、`case_review_10p`、`case_theory_14p`、`edge_page_limit_4`、`revert_to_v1`、`edge_encrypted_pdf`、`starting_deck_edits_4p`（3 条 edits 实际生效 3、compress 走文本框 fallback、真实 PDF）、`page_count_mismatch`（计划 6 页、PDF 7 页 → `partial` + `PAGE_COUNT_MISMATCH`）、`determinism_rerun`、`isolation_and_trace`（5 子检查）、`nl_instruction_parse`（9 op 全覆盖/低置信度拒绝/端到端回溯）。
 
 `python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run`：查文件数/单文件/总量/SKILL 体积/符号链接/非法字符。

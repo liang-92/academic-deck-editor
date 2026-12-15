@@ -1,5 +1,7 @@
 # SUBMISSION（题 B：academic-deck-editor）
 
+包体：46 个文本文件；包内未压缩总字节 323062（含本文件，与包外 05_四件套.json 一致）。
+
 ## 一、这是什么
 
 把一份论文材料翻译成对应场景的学术 PPT 骨架，并支持逐页局部编辑、图表插入、版本回溯、导出核对。核心主张：改稿不该重做，每一版都要能 diff、能回退、能核对。
@@ -12,17 +14,18 @@ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_ru
 
 场景换 `--profile`（group_meeting / opening / midterm / defense / review），材料与锚点全复用。
 
-## 三、实际效果（本机 Windows，PowerPoint COM 导出，均为真实运行）
+## 三、实际效果（本机 Windows，LibreOffice 主用例 + PowerPoint COM 4 页导入用例，均为真实运行）
 
 | 用例 | 场景 | 页数 | 版本 | 编辑 | 导出四查 | result |
 | --- | --- | --- | --- | --- | --- | --- |
 | case_exp_12p | group_meeting | 6（上限 8） | 2 | 3 生效 / 0 拒绝 | 全过 | ok |
+| starting_deck_edits_4p | 导入 + 编辑 | 4 | 2 | 3 生效 / 0 拒绝 | 全过 | ok |
 | case_review_10p | review | 5（上限 10） | 2 | 2 / 0 | 未导出（skip-pdf） | partial（NO_RENDERER） |
 | case_theory_14p | midterm | 6（上限 12） | 2 | 2 / 0 | 未导出 | partial |
 | edge_page_limit_4 | defense | 4（上限 4） | 2 | 3 / 0 | 未导出 | partial |
 | edge_encrypted_pdf | group_meeting | 0 | 0 | — | — | failed（PDF_ENCRYPTED） |
 
-自测：`{"passed": 7, "failed": 0, "determinism": true}`，含回退断言（快照哈希、页数、母版哈希三项与原版一致）与重复运行一致性。
+自测：`{"passed": 11, "failed": 0, "determinism": true}`，含一键导入执行 3 条 edits、页数门禁（计划 6 页、PDF 7 页 → `partial` + `PAGE_COUNT_MISMATCH`）、回退断言（快照哈希、页数、母版哈希三项与原版一致）与重复运行一致性。
 
 ## 四、使用增益（基线 vs 技能，同一把尺子）
 
@@ -58,5 +61,5 @@ python selftest/make_fixtures.py --out selftest/_fixtures
 python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest
 python scripts/run_pipeline.py --case selftest/_fixtures/cases/case_exp_12p.json --work selftest/_run/exp
 python scripts/baseline_compare.py --case selftest/_fixtures/cases/case_exp_12p.json --work selftest/_run/exp --baseline selftest/_run/exp_baseline
-python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run
+python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run --exclude examples/_run
 ```

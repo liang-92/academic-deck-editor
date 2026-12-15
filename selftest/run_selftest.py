@@ -1,4 +1,4 @@
-"""题 B 自测：五个场景骨架 + 两个边界 + 回退 + 确定性，共 8 项检查。
+"""题 B 自测：五个场景骨架 + 两个边界 + 回退 + 页数门禁 + 确定性，共 11 项检查。
 
 用法：
     python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest
@@ -65,6 +65,97 @@ def run_case(fixtures, out, case_name, profile, expect_pages, use_pdf):
     return checks, payload, err, work
 
 
+def page_count_mismatch_check(fixtures, out, source_work):
+    """计划 6 页、PDF 实际 7 页：status 必须非 ok，failures 必须点名 PAGE_COUNT_MISMATCH。"""
+    import pymupdf
+
+    base = out / "page_count_mismatch"
+    if base.exists():
+        shutil.rmtree(base)
+    shutil.copytree(source_work, base)
+    pdf = base / "deck.pdf"
+    src = pymupdf.open(str(pdf))
+    padded = pymupdf.open()
+    padded.insert_pdf(src)
+    padded.new_page(width=src[0].rect.width, height=src[0].rect.height)
+    padded.save(str(base / "deck_7p.pdf"))
+    src.close()
+    padded.close()
+    (base / "deck_7p.pdf").replace(pdf)
+    code, payload, err = call(
+        [
+            str(ROOT / "scripts" / "make_result.py"),
+            "--case",
+            str(fixtures / "cases" / "case_exp_12p.json"),
+            "--work",
+            str(base),
+        ]
+    )
+    result = read(base / "result.json") if (base / "result.json").exists() else {}
+    codes = {f.get("code") for f in result.get("failures", [])}
+    checks = {
+        "returncode_ok": code == 0,
+        "status_not_ok": result.get("status") != "ok",
+        "mismatch_named": "PAGE_COUNT_MISMATCH" in codes,
+        "page_count_is_pdf": result.get("page_count") == 7 and result.get("pdf_page_count") == 7,
+        "planned_page_count": result.get("planned_page_count") == 6,
+    }
+    return {"case": "page_count_mismatch", "checks": checks, "summary": payload, "stderr": err}
+
+
+def starting_deck_edits_check(fixtures, out):
+    """导入 deck + 3 条 edits：一键路径必须执行 edits，且 compress 在无正文占位符时补文本框。"""
+    from pptx import Presentation
+
+    base = out / "starting_deck_edits"
+    base.mkdir(parents=True, exist_ok=True)
+    deck = base / "starting_deck_no_body_4p.pptx"
+    prs = Presentation(str(fixtures / "starting_deck" / "bad_deck_8p.pptx"))
+    while len(prs.slides) > 4:
+        sld = prs.slides._sldIdLst[-1]
+        r_id = sld.rId
+        prs.slides._sldIdLst.remove(sld)
+        prs.part.drop_rel(r_id)
+    for idx, slide in enumerate(prs.slides, start=1):
+        if idx == 2:
+            for shape in slide.shapes:
+                if shape.name == "T_body":
+                    shape.name = "T_body_source"
+    prs.save(str(deck))
+
+    case = read(fixtures / "cases" / "case_starting_deck_8p.json")
+    case["case_id"] = "case_starting_deck_edits_4p"
+    case["starting_deck"] = str(deck)
+    case["deck"]["max_pages"] = 4
+    case["deck"]["target_pages"] = 4
+    case["deck"]["time_minutes"] = 4
+    case["edits"] = [
+        {"op": "set_notes", "page": 1, "transition": "导入后先说明版式沿用原 deck。", "emphasis": "编辑只动目标页。", "backup": "证据见 import_report。"},
+        {"op": "retitle", "page": 2, "text": "材料与方法（导入后编辑）"},
+        {"op": "compress", "page": 2, "max_chars": 60, "max_bullets": 3},
+    ]
+    case_path = base / "case_starting_deck_edits_4p.json"
+    case_path.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    work = base / "work"
+    if work.exists():
+        shutil.rmtree(work)
+    code, payload, err = call([str(PIPE), "--case", str(case_path), "--work", str(work)])
+    result = read(work / "result.json") if (work / "result.json").exists() else {}
+    applied = (result.get("edit_apply") or {}).get("applied")
+    rejected = (result.get("edit_apply") or {}).get("rejected") or []
+    checks = {
+        "one_click_ran": code == 0 and bool(payload.get("guard")),
+        "status_ok": result.get("status") == "ok",
+        "three_edits_applied": applied == 3 and not rejected,
+        "version_two": result.get("version") == 2,
+        "no_import_only_limit": "STARTING_DECK_IMPORT_ONLY" not in (result.get("limits") or []),
+        "compress_fallback": any(e.get("op") == "compress" and e.get("shape") == "T_body_fallback" for e in result.get("edit_log", [])),
+        "pdf_present": bool(result.get("pdf_path")),
+    }
+    return {"case": "starting_deck_edits_4p", "checks": checks, "summary": payload, "stderr": err}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fixtures", default="selftest/_fixtures")
@@ -87,6 +178,7 @@ def main():
 
     # 回退：把第一例退到 v1，快照哈希必须与 v1 完全一致
     first = out / cases[0][0].replace(".json", "")
+    results.append(page_count_mismatch_check(fixtures, out, first))
     v1 = read(first / "snapshots" / "state_v1.json")
     code, payload, err = call([str(DIFF), "--work", str(first), "--revert", "1"])
     reverted = read(first / "deck_snapshot.json")
@@ -111,6 +203,8 @@ def main():
         "pages_zero": result.get("page_count") == 0,
     }
     results.append({"case": "edge_encrypted_pdf", "checks": checks, "summary": payload, "stderr": err})
+
+    results.append(starting_deck_edits_check(fixtures, out))
 
     # 确定性：同一 case 再跑一次，结构快照哈希必须一致
     checks, payload, err, again = run_case(fixtures, out, cases[0][0], cases[0][1], 8, False)

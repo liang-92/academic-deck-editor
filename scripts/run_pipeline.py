@@ -81,7 +81,7 @@ def abort(case, work, reason):
 
 
 def run_import(case, case_path, work, args, base_args):
-    """导入已有 deck：只改版式与页序，不应用内容编辑。"""
+    """导入已有 deck：先保留版式与页序，再执行 case["edits"] 的内容编辑。"""
     rc, build = call("starting_deck.py", base_args + ["--out", str(work / "deck.pptx")])
     if rc != 0:
         abort(case, work, "STARTING_DECK_FAILED")
@@ -90,22 +90,53 @@ def run_import(case, case_path, work, args, base_args):
         return 2
 
     call("deck_state.py", ["record", "--pptx", str(work / "deck.pptx"), "--work", str(work), "--label", "v1 导入 deck"])
+    ops = case.get("edits") or []
+    edit_summary = {"requested": len(ops), "applied": 0, "rejected": [], "version": 1}
+    if ops:
+        write_json(work / "edits.json", ops)
+        edit_rc, edit_payload = call("edit_page.py", ["--work", str(work), "--ops", str(work / "edits.json")])
+        edit_summary = {
+            "requested": len(ops),
+            "applied": len(edit_payload.get("applied", [])),
+            "rejected": edit_payload.get("rejected", []),
+            "version": edit_payload.get("version"),
+            "returncode": edit_rc,
+        }
     if args.skip_pdf:
         write_json(work / "export_verify.json", {"ok": False, "reason": "NO_RENDERER:skipped", "pages": 0})
     else:
         call("export_verify.py", ["--work", str(work), "--pptx", str(work / "deck.pptx"), "--pdf", str(work / "deck.pdf")])
     call("fit_check.py", ["--work", str(work)])
     call("make_result.py", base_args + ["--out", str(work / "result.json")])
-    rc, guard = call("contract_guard.py", ["--case", str(case_path), "--result", str(work / "result.json"), "--index", str(work / "paper_index.json")])
     result = common.read_json(work / "result.json")
-    if "STARTING_DECK_IMPORT_ONLY" not in (result.get("limits") or []):
+    result["edit_apply"] = edit_summary
+    if ops:
+        if edit_summary["rejected"]:
+            result.setdefault("failures", []).append(
+                {"code": "EDIT_OPS_REJECTED", "detail": "%d/%d 条编辑未生效" % (len(edit_summary["rejected"]), len(ops))}
+            )
+            result["status"] = "partial"
+            if "EDIT_OPS_REJECTED" not in (result.get("limits") or []):
+                result.setdefault("limits", []).append("EDIT_OPS_REJECTED")
+        elif edit_summary["applied"] != len(ops) or edit_summary.get("returncode") not in (0, None):
+            result.setdefault("failures", []).append(
+                {"code": "EDIT_PIPELINE_FAILED", "detail": "申请 %d 条，实际生效 %d 条，rc=%s" % (len(ops), edit_summary["applied"], edit_summary.get("returncode"))}
+            )
+            result["status"] = "partial"
+            if "EDIT_PIPELINE_FAILED" not in (result.get("limits") or []):
+                result.setdefault("limits", []).append("EDIT_PIPELINE_FAILED")
+    elif "STARTING_DECK_IMPORT_ONLY" not in (result.get("limits") or []):
         result.setdefault("limits", []).append("STARTING_DECK_IMPORT_ONLY")
-        write_json(work / "result.json", result)
+    write_json(work / "result.json", result)
+    rc, guard = call("contract_guard.py", ["--case", str(case_path), "--result", str(work / "result.json"), "--index", str(work / "paper_index.json")])
     summary = {
         "status": result["status"],
         "pages": result["page_count"],
         "layout_changes": result.get("import", {}).get("layout_changes") if result.get("import") else None,
         "content_pass": result.get("import", {}).get("content_signature_pass") if result.get("import") else None,
+        "edits_requested": edit_summary["requested"],
+        "edits_applied": edit_summary["applied"],
+        "edits_rejected": len(edit_summary["rejected"]),
         "export_ok": bool(common.read_json(work / "export_verify.json").get("ok")),
         "guard": bool(guard.get("ok")),
         "errors": guard.get("errors", []),

@@ -35,3 +35,9 @@ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_ru
 `examples/_run/` 下有 deck.pptx、deck.pdf、result.json、page_plan.json、paper_index.json、history.json、snapshots/、diff_v1_v2.json、export_verify.json、fit_report.json、ops.json。
 
 该目录已在 compliance_check 里排除，不进包体统计。
+
+合规复跑（在包根目录）：
+
+```
+python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run --exclude examples/_run
+```

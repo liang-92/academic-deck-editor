@@ -35,7 +35,7 @@ from common import norm_space, overlap_pairs, write_json
 
 from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
-from pptx.util import Pt
+from pptx.util import Inches, Pt
 
 EMU = 12700
 
@@ -49,7 +49,7 @@ def slide_at(prs, index):
 
 def body_shape(slide):
     for sh in slide.shapes:
-        if sh.name in ("T_body", "T_sub_fallback") and sh.has_text_frame:
+        if sh.name in ("T_body", "T_sub_fallback", "T_body_fallback") and sh.has_text_frame:
             return sh
     for sh in slide.placeholders:
         try:
@@ -76,14 +76,49 @@ def title_shape(slide):
 def rewrite(shape, lines, size=None):
     tf = shape.text_frame
     tf.word_wrap = True
+    base_size = size
+    base_space_after = None
+    base_line_spacing = None
+    for para in tf.paragraphs:
+        if base_space_after is None and para.space_after is not None:
+            base_space_after = para.space_after
+        if base_line_spacing is None and para.line_spacing is not None:
+            base_line_spacing = para.line_spacing
+        if base_size is None:
+            for run in para.runs:
+                if run.font.size is not None:
+                    base_size = run.font.size.pt
+                    break
+        if base_size is not None and base_space_after is not None and base_line_spacing is not None:
+            break
     tf.clear()
     for i, line in enumerate(lines):
         p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        p.space_after = Pt(6)
+        p.space_after = base_space_after if base_space_after is not None else Pt(6)
+        if base_line_spacing is not None:
+            p.line_spacing = base_line_spacing
         run = p.add_run()
         run.text = line
-        if size:
-            run.font.size = Pt(size)
+        if base_size:
+            run.font.size = Pt(base_size)
+
+
+def add_body_textbox(prs, slide, lines):
+    """目标页没有正文占位符时，在标题下方补一个可编辑文本框，不跳过编辑。"""
+    title = title_shape(slide)
+    if title is not None:
+        left = title.left
+        top = title.top + title.height + Inches(0.15)
+        width = title.width
+    else:
+        left = Inches(0.9)
+        top = Inches(1.6)
+        width = prs.slide_width - Inches(1.8)
+    height = prs.slide_height - top - Inches(0.55)
+    box = slide.shapes.add_textbox(left, top, width, height)
+    box.name = "T_body_fallback"
+    rewrite(box, lines, size=28)
+    return box
 
 
 def reorder_slides(prs, order):
@@ -227,14 +262,21 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     rejected.append({"op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(unmatched)})
                     continue
                 shape = body_shape(slide)
-                if shape is None:
-                    rejected.append({"op": kind, "page": page, "reason": "BODY_SHAPE_MISSING"})
-                    continue
-                rewrite(shape, bullets)
+                fallback = None
+                if shape is None or not shape.text_frame.text.strip():
+                    if not bullets:
+                        rejected.append({"op": kind, "page": page, "reason": "NO_BULLETS_TO_COMPRESS", "action": "skipped"})
+                        continue
+                    shape = add_body_textbox(prs, slide, bullets)
+                    fallback = "TEXTBOX_INSERTED"
+                else:
+                    rewrite(shape, bullets)
                 target["bullets"] = bullets
                 target["claim"] = bullets[0]
+                if fallback:
+                    target["body_fallback"] = shape.name
                 shapes_touched += 1
-                mark({"op": kind, "page": page, "bullets": len(bullets)})
+                mark({"op": kind, "page": page, "bullets": len(bullets), "fallback": fallback})
 
             elif kind == "expand":
                 add = [norm_space(b) for b in op.get("add_bullets", []) if norm_space(b)]
@@ -247,10 +289,17 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     rejected.append({"op": kind, "page": page, "reason": "TOO_MANY_BULLETS"})
                     continue
                 shape = body_shape(slide)
-                rewrite(shape, bullets)
+                fallback = None
+                if shape is None or not shape.text_frame.text.strip():
+                    shape = add_body_textbox(prs, slide, bullets)
+                    fallback = "TEXTBOX_INSERTED"
+                else:
+                    rewrite(shape, bullets)
                 target["bullets"] = bullets
+                if fallback:
+                    target["body_fallback"] = shape.name
                 shapes_touched += 1
-                mark({"op": kind, "page": page, "bullets": len(bullets)})
+                mark({"op": kind, "page": page, "bullets": len(bullets), "fallback": fallback})
 
             elif kind == "set_notes":
                 target.setdefault("notes", {})

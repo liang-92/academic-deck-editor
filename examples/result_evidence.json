@@ -1,0 +1,88 @@
+{
+  "case_id": "evidence_v0.7.0",
+  "one_click_case": {
+    "status": "ok",
+    "page_count": 4,
+    "version": 2,
+    "limits": [],
+    "edit_apply": {
+      "applied": 3,
+      "rejected": [],
+      "requested": 3,
+      "returncode": 0,
+      "version": 2
+    },
+    "preview_ok": true,
+    "typography": {
+      "available": true,
+      "caption_min_font_pt": null,
+      "cjk_ok": true,
+      "deck_min_font_pt": 9.0,
+      "english_fallback": false,
+      "font_floor_pt": 13,
+      "pages_at_font_floor": [],
+      "pages_at_font_floor_count": 0,
+      "text_min_font_pt": 28.0
+    },
+    "planned_page_count": 4,
+    "pdf_page_count": 4,
+    "page_count_source": "pdf"
+  },
+  "main_case": {
+    "status": "ok",
+    "page_count": 6,
+    "version": 2,
+    "typography": {
+      "available": true,
+      "caption_min_font_pt": 9.0,
+      "cjk_ok": true,
+      "deck_min_font_pt": 9.0,
+      "english_fallback": false,
+      "font_floor_pt": 13,
+      "pages_at_font_floor": [],
+      "pages_at_font_floor_count": 0,
+      "text_min_font_pt": 20.0
+    },
+    "preview_ok": true,
+    "planned_page_count": 6,
+    "pdf_page_count": 6,
+    "page_count_source": "pdf"
+  },
+  "main_edit_log_summary": {
+    "changed_rows": 3,
+    "edit_rows": 3,
+    "font_size_changes": 0,
+    "layout_moves": 1,
+    "line_spacing_changes": 0,
+    "non_target_moves": 0,
+    "pass": true,
+    "rows_with_instruction": 3,
+    "versions": 2
+  },
+  "failure_branches": [
+    {
+      "case": "TITLE_SHAPE_MISSING",
+      "pass": true,
+      "degraded": "拒绝改写并保留原页，不新建标题占位符"
+    },
+    {
+      "case": "BODY_PLACEHOLDER_EMPTY",
+      "pass": true,
+      "degraded": "空占位符保留，另插 T_body_fallback 文本框写入压缩结果"
+    },
+    {
+      "case": "FONT_NOT_INSTALLED",
+      "pass": true,
+      "degraded": "切换到已安装的 CJK 字体并记录 fallback_reason"
+    }
+  ],
+  "page_count_mismatch": {
+    "status": "partial",
+    "page_count": 7,
+    "planned_page_count": 6,
+    "pdf_page_count": 7,
+    "failure_codes": [
+      "PAGE_COUNT_MISMATCH"
+    ]
+  }
+}

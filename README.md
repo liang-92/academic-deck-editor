@@ -2,6 +2,8 @@
 
 把一份论文材料按汇报场景生成为可编辑的学术 PPT 骨架，并支持逐页局部编辑、图表插入、版本回溯、导出一致性核对。
 
+包体：46 个文本文件；包内未压缩总字节 323062（与包外 05_四件套.json 一致）。
+
 ## 它解决什么
 
 同一篇论文，组会讲 8 页、开题讲计划、中期讲进度、答辩要证据、评审重结论。多数工具只能“一份材料出一版 PPT”，改稿就重做。
@@ -37,7 +39,7 @@ python scripts/contract_guard.py --case case.json --result work/result.json
 - 导出四查：页数一致、字体一致（Microsoft YaHei）、图片对象一致、文字零出界
 - 图表引用完整率 0.0 → 1.0（基线一页一章原文堆叠，没有图表页）
 
-自测：`7 passed / 0 failed / determinism true`，覆盖五类场景、页数上限、加密材料、回退、重复运行。
+自测：`11 passed / 0 failed / determinism true`，覆盖五类场景、页数上限、加密材料、回退、重复运行、页数门禁（计划 6 页、PDF 7 页 → `partial` + `PAGE_COUNT_MISMATCH`）。
 
 ## 文件
 

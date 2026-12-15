@@ -1,0 +1,31 @@
+{
+  "case_id": "case_exp_12p",
+  "method": {
+    "without_skill": "确定性 naive 基线：一页一章的原文堆叠，无编辑历史、无图表页、无版本回溯",
+    "with_skill": "academic-deck-editor 主路径：模板导入、三条结构化编辑、版本快照、导出四查",
+    "controlled": ["同一份论文", "同一套模板", "同一页数上限", "同一套导出四查"],
+    "caveat": "这是可复现的 naive 基线对照，不是同一 LLM 提示词切换 Skill 的 A/B；本机没有模型接口，不伪造同提示词输出"
+  },
+  "without_skill": {
+    "pages": 6,
+    "chart_ref_complete_rate": 0.0,
+    "version_layers": 0,
+    "edit_impact": null,
+    "export_four_checks": 1.0
+  },
+  "with_skill": {
+    "pages": 6,
+    "chart_ref_complete_rate": 1.0,
+    "version_layers": 2,
+    "edit_impact": 0.5,
+    "export_four_checks": 1.0
+  },
+  "delta": {
+    "pages": 0,
+    "chart_ref_complete_rate": 1.0,
+    "version_layers": 2,
+    "edit_impact": null,
+    "export_four_checks": 0.0
+  },
+  "source": "selftest/_run/final_main5_baseline/gain_report.json 与 final_main6 的 edit_log 汇总；路径字段全部移除"
+}

@@ -1,0 +1,35 @@
+# B 自测输出（出包工作区实测，命令按包根执行）
+
+说明：`selftest/_run/final_main6` 是出包工作区的运行目录；包内 `examples/edit_log.md` 与
+`examples/result_evidence.json` 是同一轮输出的脱敏副本。
+
+$ python scripts/edit_log.py --work selftest/_run/final_main6
+{"versions": 2, "edit_rows": 3, "changed_rows": 3, "rows_with_instruction": 3, "layout_moves": 1, "non_target_moves": 0, "font_size_changes": 0, "line_spacing_changes": 0, "pass": true}
+
+$ python selftest/failure_branches.py --work selftest/_run/final_main6 --out selftest/_run/failure_branches
+{"out": "selftest/_run/failure_branches/failure_branches.json", "cases": 3, "pass": true}
+
+$ python scripts/make_result.py --case selftest/_fixtures/cases/case_exp_12p.json --work selftest/_run/final_main6
+status=ok pages=6 version=2 edit_rows=3 failure_branches=3/3
+
+失败分支实测：
+TITLE_SHAPE_MISSING      删掉第 2 页标题后 retitle，拒绝改写并保留原页
+BODY_PLACEHOLDER_EMPTY   清空第 2 页正文后 compress，补 T_body_fallback 文本框继续写入
+FONT_NOT_INSTALLED       主题 minorFont 改为 NoSuchFont-CJK，降级到 Microsoft YaHei 并记录 fallback_reason
+
+版面对比：位移 1（第 3 页目标页正文框，为插图让位）；非目标页位移 0；字号变化 0；行距变化 0。
+$ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest_v072
+{"passed": 11, "failed": 0, "determinism": true}
+
+# 本轮 v0.7.0 复核（真实 LibreOffice，未设置 OFFICE_RENDERER / OFFICE_RENDERER_STUB）
+
+starting_deck_edits_4p（导入 deck + 3 条 edits）
+{"one_click_ran":true,"status_ok":true,"three_edits_applied":true,"version_two":true,"no_import_only_limit":true,"compress_fallback":true,"pdf_present":true}
+{"status":"ok","pages":4,"edits_requested":3,"edits_applied":3,"edits_rejected":0,"export_ok":true,"guard":true}
+result.json：{"limits":[],"edit_apply":{"requested":3,"applied":3,"rejected":[],"version":2},"typography":{"deck_min_font_pt":9.0,"text_min_font_pt":28.0,"font_floor_pt":13,"pages_at_font_floor_count":0},"preview_ok":true}
+
+page_count_mismatch（计划 6 页，PDF 实际 7 页）
+{"status":"partial","page_count":7,"planned_page_count":6,"pdf_page_count":7,"page_count_source":"pdf","failures":[{"code":"PAGE_COUNT_MISMATCH","detail":"计划 6 页，最终 PDF 实际 7 页"}]}
+
+$ python selftest/failure_branches.py --work selftest/_run/starting_edits_case/work --out selftest/_run/failure_branches_v071
+{"out": "selftest/_run/failure_branches_v071/failure_branches.json", "cases": 3, "pass": true}

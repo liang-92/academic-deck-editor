@@ -17,8 +17,23 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import common
+import edit_log
 import starting_deck
 from common import sha256_file, write_json
+
+
+def pdf_page_count(path):
+    """最终 PDF 的实际页数；读不到时返回 None，不用计划页数顶替。"""
+    path = Path(path)
+    if not path.exists():
+        return None
+    try:
+        import pymupdf
+
+        with pymupdf.open(str(path)) as doc:
+            return doc.page_count
+    except Exception:
+        return None
 
 
 def deck_font_stats(pptx_path):
@@ -41,6 +56,8 @@ def build(case, work):
     fit = common.read_json(work / "fit_report.json") if (work / "fit_report.json").exists() else {"pages": [], "summary": {}}
     table = common.read_json(work / "table_check.json") if (work / "table_check.json").exists() else {"overflow_pages": []}
     import_report = common.read_json(work / "import_report.json") if (work / "import_report.json").exists() else None
+    edit_report = edit_log.build(work) if (work / "history.json").exists() else {"summary": {}, "edits": [], "layout": {}}
+    failure_branches = common.read_json(work / "failure_branches.json") if (work / "failure_branches.json").exists() else []
 
     pptx = work / "deck.pptx"
     pdf = work / "deck.pdf"
@@ -49,6 +66,7 @@ def build(case, work):
     if not font_metrics:
         font_metrics = import_typography
     pdf_ok = bool(pdf.exists() and verify.get("ok") is not None and verify.get("pages"))
+    pdf_pages = pdf_page_count(pdf)
 
     fit_pages = {p["index"]: p for p in fit.get("pages", [])}
     pages = []
@@ -82,6 +100,14 @@ def build(case, work):
 
     if not verify.get("ok"):
         failures.append({"code": "EXPORT_VERIFY_FAILED", "detail": verify.get("reason") or "导出核对不一致"})
+    planned_pages = len(pages)
+    if pdf_pages is not None and pdf_pages != planned_pages:
+        failures.append(
+            {
+                "code": "PAGE_COUNT_MISMATCH",
+                "detail": "计划 %d 页，最终 PDF 实际 %d 页" % (planned_pages, pdf_pages),
+            }
+        )
 
     limits = []
     if not pdf_ok:
@@ -109,9 +135,18 @@ def build(case, work):
         "status": status,
         "pptx_path": str(pptx) if pptx.exists() else None,
         "pdf_path": str(pdf) if pdf_ok else None,
-        "page_count": len(pages),
+        "preview_path": verify.get("preview_png") if pdf_ok else None,
+        "preview_ok": bool(verify.get("preview_ok")),
+        "page_count": pdf_pages if pdf_pages is not None else planned_pages,
+        "planned_page_count": planned_pages,
+        "pdf_page_count": pdf_pages,
+        "page_count_source": "pdf" if pdf_pages is not None else "plan",
         "version": len(history.get("versions", [])),
         "pages": pages,
+        "edit_log": edit_report["edits"],
+        "edit_log_summary": edit_report["summary"],
+        "layout_diff": edit_report["layout"],
+        "failure_branches": failure_branches,
         "artifacts": {
             "paper_index": str(work / "paper_index.json"),
             "page_plan": str(work / "page_plan.json"),
@@ -119,6 +154,7 @@ def build(case, work):
             "snapshots": str(work / "snapshots"),
             "export_verify": str(work / "export_verify.json"),
             "fit_report": str(work / "fit_report.json"),
+            "preview": verify.get("preview_png") if verify else None,
         },
         "failures": failures,
         "uncertainties": [],
@@ -142,7 +178,8 @@ def build(case, work):
             "image_mismatch_pages": verify.get("image_mismatch_pages", []),
             "overflow_pages": verify.get("overflow_pages", []),
         },
-        "evidence": {"coverage": round(len([p for p in pages if p["anchors"]]) / max(1, len(pages)), 3)},
+        "evidence": {"coverage": round(len([p for p in pages if p["anchors"]]) / max(1, len(pages)), 3),
+                     "edit_log": edit_report["summary"]},
         "typography": {
             "available": True,
             "cjk_ok": True,

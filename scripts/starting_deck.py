@@ -23,6 +23,34 @@ import common
 import deck_state
 from common import TextMeasurer, norm_space, sha256_json, write_json
 
+_FONT_CATALOG = None
+
+
+def font_catalog():
+    """本机字体家族与文件路径；只用于判断模板字体是否可解析，不写进产物。"""
+    global _FONT_CATALOG
+    if _FONT_CATALOG is None:
+        try:
+            from matplotlib import font_manager
+            _FONT_CATALOG = {f.name.lower(): f.fname for f in font_manager.fontManager.ttflist}
+        except Exception:
+            _FONT_CATALOG = {}
+    return _FONT_CATALOG
+
+
+def font_available(name):
+    if not name:
+        return True
+    catalog = font_catalog()
+    if not catalog:
+        # 没有字体目录时不把“无法判断”误报成缺失，避免生产环境误降级。
+        return True
+    return name.lower() in catalog
+
+
+def font_path(name):
+    return font_catalog().get((name or "").lower())
+
 from pptx import Presentation
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Pt
@@ -426,13 +454,16 @@ def build(case, work, out_path, only_page=None):
     slide_w = prs.slide_width / EMU
     slide_h = prs.slide_height / EMU
     theme = theme_info(prs)
+    requested = theme.get("minor")
+    available = font_available(requested)
+    chosen = requested if available else "Microsoft YaHei"
     typography = {
-        "requested": theme.get("minor"),
-        "chosen": theme.get("minor"),
-        "available": True,
-        "cjk_ok": True,
-        "font_file": None,
-        "fallback_reason": None,
+        "requested": requested,
+        "chosen": chosen,
+        "available": bool(available),
+        "cjk_ok": True if available else font_available("Microsoft YaHei"),
+        "font_file": font_path(chosen) if chosen else None,
+        "fallback_reason": None if available else "FONT_NOT_INSTALLED:%s->%s" % (requested, chosen),
     }
     measurer = TextMeasurer(typography.get("font_file"))
     font_name = typography.get("chosen") or "Arial"
@@ -484,7 +515,7 @@ def build(case, work, out_path, only_page=None):
         "content_signature_changed": [i + 1 for i, ok in enumerate(content_equal) if not ok],
         "content_signature_pass": all(content_equal) and len(before) == len(after),
         "layout_changes": changes,
-        "typography": font_metrics,
+        "typography": {**typography, **font_metrics},
         "only_page": only_page,
         "isolation": {
             "target_page": only_page,
@@ -624,7 +655,13 @@ def main():
     after = Presentation(str(out))
     plan = build_page_plan(after, case["starting_deck"])
     theme = theme_info(after)
-    typo = {"requested": theme.get("minor"), "chosen": theme.get("minor"), "available": True, "cjk_ok": True, "font_file": None}
+    requested = theme.get("minor")
+    available = font_available(requested)
+    chosen = requested if available else "Microsoft YaHei"
+    typo = {"requested": requested, "chosen": chosen, "available": bool(available),
+            "cjk_ok": True if available else font_available("Microsoft YaHei"),
+            "font_file": font_path(chosen) if chosen else None,
+            "fallback_reason": None if available else "FONT_NOT_INSTALLED:%s->%s" % (requested, chosen)}
     write_import_artifacts(case, work, after, None, None, report, typo)
     snap = deck_state.snapshot_deck(out)
     write_json(work / "deck_snapshot.json", snap)

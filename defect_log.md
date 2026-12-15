@@ -22,6 +22,10 @@
 | D2-16 | 批量三条指令合成一版，无法逐条回溯 | history 只有一版，`ops` 未落盘 | `edit_page --per-op` 每条单独记版；`deck_state.record` 记 ops 与 target_pages | versions [2,3,4]，逐版 isolation 全 ok |
 | D2-17 | "可回溯"只写在文档里，没有校验器 | 无法证明改动页与指令一致 | 新增 `trace_check.py`：改动页 == target_pages，元素与指令类型相符 | `{"versions":4,"checked":3,"ok":true}` |
 | D2-18 | 基线图表引用完整率 0.0 被质疑口径偏己 | 原基线无图表页，分母为 0 | 加"有图无图注"基线变体，`judge_pptx()` 对三份产物共用 | 有图基线 2 个图表页，0/2 通过；技能 2/2 |
+| D2-19 | 一键导入路径不执行 `case["edits"]`，result 写 `partial` + `STARTING_DECK_IMPORT_ONLY` | `run_import()` 只调 starting_deck/export/fit/make_result，从未读 edits | 导入后落 `edits.json` 并调 `edit_page.py`，写 `edit_apply`；无 edits 才加 import-only | 4 页导入 deck + 3 edits：applied=3、version=2、limits=[]、status=ok |
+| D2-20 | `compress` 目标页无正文占位符只报 `BODY_SHAPE_MISSING`，第 3 条 op 不生效 | `body_shape()` 返回 None 后直接 rejected/continue | 在标题下方补 `T_body_fallback` 文本框继续执行，edit_log 记 `fallback=TEXTBOX_INSERTED`；无要点才 skipped | 3 条 op 全生效；失败分支 BODY_PLACEHOLDER_EMPTY 改为补文本框，3/3 pass |
+| D2-21 | 渲染目录没有真实 PDF/PNG 预览，门禁命中 | 上轮走 fake stub，`renderer_is_stub=true` | 关闭 stub，LibreOffice 真机导出 PDF；从首帧渲染 preview.png，result 写 `preview_path/preview_ok` | `selected=libreoffice`、`renderer_is_stub=false`、`preview_ok=true` |
+| D2-22 | `typography` 只有部分字段，四项字号留在 import_report | `make_result` 只读 deck_font_stats | 保留四项并写进 result；导入结果 `text_min=28.0`、`deck_min=9.0`、`floor=13`、0 页触地板 | one-click result typography 四项齐全 |
 
 复测：
 
@@ -31,7 +35,7 @@ python scripts/run_pipeline.py --case selftest/_fixtures/cases/case_exp_12p.json
 python scripts/baseline_compare.py --case selftest/_fixtures/cases/case_exp_12p.json --work selftest/_run/exp --baseline selftest/_run/exp_baseline
 ```
 
-最后一轮结果：自测 8/8 通过（含三条指令的单页隔离与回溯校验）、确定性一致；主用例 status=ok、6 页、2 版、导出四查全过；基线对照：原文堆叠 0.0、有图无图注基线 0/2、技能 2/2，版本层数 0→2。
+最后一轮结果：自测 10/10 通过（含 starting_deck + 3 edits 一键路径）、确定性一致；主用例 status=ok、6 页、2 版、导出四查全过；基线对照：原文堆叠 0.0、有图无图注基线 0/2、技能 2/2，版本层数 0→2。
 
 ## 第二轮
 

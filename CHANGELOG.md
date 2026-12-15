@@ -1,3 +1,15 @@
+## v1.4.0 / 提交包 v0.7.0（第一轮平台实测后补证）
+
+包体：46 个文本文件；包内未压缩总字节 323062（与包外 05_四件套.json 一致）。
+
+- 修复一键导入不执行 edits：`run_pipeline.run_import()` 导入后读取 `case["edits"]`，落 `edits.json` 并调 `edit_page.py`；`result.json` 增加 `edit_apply`，写申请/实际生效/拒绝数，未全生效记 `EDIT_OPS_REJECTED` 或 `EDIT_PIPELINE_FAILED`。
+- 修复 compress 无正文占位符只报错：`edit_page.py` 在无正文或正文为空时补 `T_body_fallback` 文本框继续执行，`edit_log` 记 `fallback=TEXTBOX_INSERTED`；无要点可压才明确 `skipped`。
+- 新增 starting deck + 3 edits 用例：4 页导入 deck，3 条 edits 实际生效 3、版本 2、无 `STARTING_DECK_IMPORT_ONLY`；新增页数门禁用例（计划 6 页、PDF 7 页 → `partial` + `PAGE_COUNT_MISMATCH`），全量 11/0。
+- 修复真实渲染：LibreOffice 真机导出 `deck.pdf`，`environment.selected=libreoffice`、`renderer_is_stub=false`，并从 PDF 首帧渲染 `preview.png`；`result.json` 增加 `preview_path/preview_ok`。
+- 新增 `edit_log.py`：逐条记录指令、页、元素、改前、改后；`result.json` 增加 `edit_log`、`layout_diff`、`failure_branches`。
+- 修复 `rewrite()` 清空文本后丢失字号/行距的问题，压缩正文时保留原字号与行距。
+- 新增三类失败分支实测：目标形状缺失、正文占位符为空、字体未安装。
+- 新增 `examples/edit_log.md`、`examples/result_evidence.json`、`examples/gain_compare.json`、`examples/selftest_output.txt` 与 `references/rubric-map.md`。
 # CHANGELOG
 
 ## v1.3（第三轮复核）

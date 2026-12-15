@@ -116,6 +116,8 @@ def verify(work, pptx_path, pdf_path):
         "images": not image_mismatch,
         "bounds": not bounds_bad,
     }
+    preview_path = work / "preview.png"
+    preview_ok = pdf_export.render_preview(pdf_path, preview_path)
     report = {
         "ok": all(checks.values()),
         "method": method,
@@ -130,6 +132,8 @@ def verify(work, pptx_path, pdf_path):
         "overflow_pages": sorted({b["page"] for b in bounds_bad}),
         "bounds_violations": bounds_bad,
         "pdf_sha256": common.sha256_file(pdf_path),
+        "preview_png": str(preview_path) if preview_ok else None,
+        "preview_ok": preview_ok,
         "environment": pdf_export.environment(method, attempts),
     }
     write_json(work / "export_verify.json", report)

@@ -34,7 +34,7 @@ ops.json 是数组，按顺序执行；每条只动一页、只动目标形状�
 | 码 | 含义 | 处理 |
 | --- | --- | --- |
 | PAGE_NOT_FOUND | 页号不在 plan 里 | 检查 index 是否被前面的删除/重排改过 |
-| BODY_SHAPE_MISSING | 这页找不到正文形状 | 模板异常，改模板或改用 expand |
+| BODY_SHAPE_MISSING | 这页找不到正文形状 | `compress`/`expand` 自动补 `T_body_fallback` 文本框继续执行；无要点才 `skipped` 并写原因 |
 | NUMBER_LOST | 压缩后丢了原文数字 | 放宽 max_chars 或改用手写要点 |
 | NUMBER_NOT_IN_SOURCE | 新增句子带原文没有的数字 | 删掉该数字或换原文句子 |
 | TOO_MANY_BULLETS | 超过 5 条 | 拆页 |
