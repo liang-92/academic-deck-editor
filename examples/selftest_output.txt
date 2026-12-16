@@ -1,35 +1,53 @@
-# B 自测输出（出包工作区实测，命令按包根执行）
+# B v0.7.2 实测输出（包根执行）
 
-说明：`selftest/_run/final_main6` 是出包工作区的运行目录；包内 `examples/edit_log.md` 与
-`examples/result_evidence.json` 是同一轮输出的脱敏副本。
+## 1. 生成纯代码夹具
 
-$ python scripts/edit_log.py --work selftest/_run/final_main6
-{"versions": 2, "edit_rows": 3, "changed_rows": 3, "rows_with_instruction": 3, "layout_moves": 1, "non_target_moves": 0, "font_size_changes": 0, "line_spacing_changes": 0, "pass": true}
+```text
+$ python examples/make_demo.py --out examples/_fixtures
+{"out": ".../examples/_fixtures", "template": ".../template.pptx", "decks": {"bad_deck_12p.pptx": {"path": "...", "pages": 12}, "bad_deck_1p.pptx": {"path": "...", "pages": 1}}, "case_12p": "...", "case_1p": "..."}
+```
 
-$ python selftest/failure_branches.py --work selftest/_run/final_main6 --out selftest/_run/failure_branches
-{"out": "selftest/_run/failure_branches/failure_branches.json", "cases": 3, "pass": true}
+## 2. 12 页 starting_deck + 3 条 edits
 
-$ python scripts/make_result.py --case selftest/_fixtures/cases/case_exp_12p.json --work selftest/_run/final_main6
-status=ok pages=6 version=2 edit_rows=3 failure_branches=3/3
+```text
+$ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_run/12p_v071
+{"status": "ok", "pages": 12, "layout_changes": 12, "content_pass": true, "edits_requested": 3, "edits_applied": 3, "edits_rejected": 0, "export_ok": true, "guard": true, "errors": []}
+```
 
-失败分支实测：
-TITLE_SHAPE_MISSING      删掉第 2 页标题后 retitle，拒绝改写并保留原页
-BODY_PLACEHOLDER_EMPTY   清空第 2 页正文后 compress，补 T_body_fallback 文本框继续写入
-FONT_NOT_INSTALLED       主题 minorFont 改为 NoSuchFont-CJK，降级到 Microsoft YaHei 并记录 fallback_reason
+result.json：`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diff` 的 `pages_from=12`、`pages_to=12`，变化页 1/2/3。
 
-版面对比：位移 1（第 3 页目标页正文框，为插图让位）；非目标页位移 0；字号变化 0；行距变化 0。
-$ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest_v072
-{"passed": 11, "failed": 0, "determinism": true}
+edit_log：3 条均有指令、页、形状、改前、改后；版面对比位移 0、非目标页位移 0、字号变化 0、行距变化 0、`pass=true`。
 
-# 本轮 v0.7.0 复核（真实 LibreOffice，未设置 OFFICE_RENDERER / OFFICE_RENDERER_STUB）
+## 3. 1 页 starting_deck + 1 条 edit（no-op）
 
-starting_deck_edits_4p（导入 deck + 3 条 edits）
-{"one_click_ran":true,"status_ok":true,"three_edits_applied":true,"version_two":true,"no_import_only_limit":true,"compress_fallback":true,"pdf_present":true}
-{"status":"ok","pages":4,"edits_requested":3,"edits_applied":3,"edits_rejected":0,"export_ok":true,"guard":true}
-result.json：{"limits":[],"edit_apply":{"requested":3,"applied":3,"rejected":[],"version":2},"typography":{"deck_min_font_pt":9.0,"text_min_font_pt":28.0,"font_floor_pt":13,"pages_at_font_floor_count":0},"preview_ok":true}
+```text
+$ python scripts/run_pipeline.py --case examples/_fixtures/cases/case_starting_deck_1p.json --work examples/_run/1p_v071
+{"status": "partial", "pages": 1, "layout_changes": 1, "content_pass": true, "edits_requested": 1, "edits_applied": 0, "edits_rejected": 1, "export_ok": true, "guard": true, "errors": []}
+```
 
-page_count_mismatch（计划 6 页，PDF 实际 7 页）
-{"status":"partial","page_count":7,"planned_page_count":6,"pdf_page_count":7,"page_count_source":"pdf","failures":[{"code":"PAGE_COUNT_MISMATCH","detail":"计划 6 页，最终 PDF 实际 7 页"}]}
+result.json：`status=partial`、`page_count=1`、`edits_applied=0`、`edits_rejected=1`、`no_op=true`、`failures` 含 `INSUFFICIENT_PAGES`、`limits=["INSUFFICIENT_PAGES","NO_OP"]`。
 
-$ python selftest/failure_branches.py --work selftest/_run/starting_edits_case/work --out selftest/_run/failure_branches_v071
-{"out": "selftest/_run/failure_branches_v071/failure_branches.json", "cases": 3, "pass": true}
+## 4. 失败分支
+
+```text
+$ python selftest/failure_branches.py --work examples/_run/12p_v071 --out examples/_run/failure_branches_v071
+{"out": ".../failure_branches.json", "cases": 3, "pass": true}
+```
+
+- `TITLE_SHAPE_MISSING`：拒绝改写并保留原页，不新建标题占位符。
+- `BODY_PLACEHOLDER_EMPTY`：保留空占位符，另插 `T_body_fallback` 文本框写入压缩结果。
+- `FONT_NOT_INSTALLED`：切换到已安装 CJK 字体并记录 `fallback_reason`。
+
+## 5. 全量自测
+
+```text
+$ python selftest/make_fixtures.py --out selftest/_fixtures
+$ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest_v071
+{"passed": 13, "failed": 0, "determinism": true}
+```
+
+干净解压后若省略 `make_fixtures.py` 直接运行 `run_selftest.py --fixtures selftest/_fixtures`，脚本会检测缺失夹具并自动生成（报告 `fixtures.generated=true`），同一命令复跑仍为 13/13；`failure_branches.py` 输出 `{"cases": 3, "pass": true}`；移除生成器模拟失败时输出 `FIXTURES_MISSING` JSON、退出码 1、无 traceback。
+
+## 6. 页数门禁
+
+计划 6 页、PDF 实际 7 页：`status=partial`、`page_count=7`、`planned_page_count=6`、`pdf_page_count=7`，`failures=[{"code":"PAGE_COUNT_MISMATCH","detail":"计划 6 页，最终 PDF 实际 7 页"}]`。

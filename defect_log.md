@@ -48,3 +48,17 @@ python scripts/baseline_compare.py --case selftest/_fixtures/cases/case_exp_12p.
 | D2-23 | P2 | SKILL.md 没写隔离与回溯的判据，冷启动读者只能猜 | 冷启动审读 | 补 `--isolation N` 与 `trace_check.py` 的通过条件 | 4,330 B，四样材料可独立读懂 |
 
 复测：`{"passed": 8, "failed": 0, "determinism": true}`。
+
+## 第三轮（v0.7.1 主控复核）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-24 | P1 | 干净解压直接运行 `python selftest/run_selftest.py --fixtures selftest/_fixtures` 报 `FileNotFoundError` | 包内不含 `selftest/_fixtures`，报告只写单条 `run_selftest.py` | `run_selftest.py` 新增 `ensure_fixtures()`：检测关键夹具，缺失时自动调用 `selftest/make_fixtures.py --out <fixtures>` 生成；生成器缺失/非零/不完整分别返回 `FIXTURES_MISSING`、`FIXTURES_GENERATE_FAILED`、`FIXTURES_INCOMPLETE` 的 JSON 并退出 1；报告增加 `fixtures.generated`；`SKILL.md` 与示例文档统一两步命令并注明自动生成 | 干净解压目录（无 `_fixtures`）直接单步命令：首次 `fixtures.generated=true`、输出 `{"passed": 13, "failed": 0, "determinism": true}`；第二次仍 13/13；`failure_branches.py` `{"cases": 3, "pass": true}`；删掉 `make_fixtures.py` 后输出 `FIXTURES_MISSING` JSON、rc=1、无 traceback |
+
+## 第四轮（v0.7.2 复评修正）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-25 | P2 | `SUBMISSION.md` 缺“好任务/好作品/好效果”三块标题 | 复评按三块检索 sections=False | 在 `SUBMISSION.md` 增设“好任务 / 好作品 / 好效果”三节，原有“一、这是什么”至“八、复现”全部保留 | 三词均出现且独立成节；主用例 12p 3/3、1p no-op、自测 13/13、失败分支 3/3 |
+| D2-26 | P2 | 根目录缺规范名 `gain_report.json`，示例汇总在 `examples/` 下 | 包体积分规则要求根 `gain_report.json` | 迁移为根 `gain_report.json`（文件数保持 47），补 `efficiency`：2 条命令/case、0 重试，主路径均值 7.876 s、基线 4.677 s、合计 12.553 s（n=3 实测）；同步文档路径 | `gain_report.json` 可解析、`n=3`、`efficiency.per_case` 为 2026-12-16 本机墙钟实测 |
+| D2-27 | P2 | `examples/case_exp.json` 未显式写 `output_contract` | 复评检查 JSON 缺契约字段 | 补 `output_contract`，与 `scripts/contract_guard.py` 和 `common.DEFAULT_CONTRACT` 一致 | 干净副本主路径 `python scripts/run_pipeline.py --case examples/case_exp.json --work <包外目录>` → `status=ok`、12 页、3/3/0、`export_ok=true`、`guard=true`；`contract_guard.py` rc=0 |

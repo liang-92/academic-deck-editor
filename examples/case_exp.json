@@ -1,14 +1,39 @@
 {
- "case_id": "example_exp_group_meeting",
- "task": "academic_deck_editor",
- "title": "纳米TiO/生物炭复合材料的制备及其光催化降解性能",
- "material": "../selftest/_fixtures/papers/experimental.pdf",
- "template": "../selftest/_fixtures/template.pptx",
- "venue": "课题组组会",
- "deck": {"audience": "group_meeting", "max_pages": 8, "lang": "zh"},
- "edits": [
-  {"op": "retitle", "page": 2, "text": "1 研究背景与问题"},
-  {"op": "set_notes", "page": 1, "transition": "先交代这是一次组会进度汇报", "emphasis": "本版只保留能落到证据页的内容", "backup": "细节留在论文正文第 1 节"},
-  {"op": "compress", "page": 3, "max_chars": 42, "max_bullets": 3}
- ]
+  "case_id": "example_starting_deck_12p",
+  "task": "academic_deck_edit",
+  "paper": "_fixtures/papers/experimental.pdf",
+  "template": "_fixtures/template.pptx",
+  "starting_deck": "_fixtures/starting_deck/bad_deck_12p.pptx",
+  "deck": {
+    "max_pages": 12,
+    "target_pages": 12,
+    "time_minutes": 12,
+    "lang": "zh",
+    "audience": "group_meeting",
+    "ratio": "16:9",
+    "min_evidence_pages": 2
+  },
+  "venue": "课题组组会",
+  "edits": [
+    {"op": "retitle", "page": 2, "text": "研究背景与问题（组会版）"},
+    {"op": "set_notes", "page": 1, "transition": "先交代这是一次 12 页组会汇报", "emphasis": "本页只保留一条主张", "backup": "细节留在材料索引"},
+    {"op": "compress", "page": 3, "max_chars": 48, "max_bullets": 3}
+  ],
+  "output_contract": {
+    "required_fields": [
+      "case_id",
+      "status",
+      "pptx_path",
+      "pdf_path",
+      "page_count",
+      "pages",
+      "artifacts",
+      "failures",
+      "uncertainties",
+      "limits"
+    ],
+    "status_enum": ["ok", "partial", "failed"],
+    "page_status_enum": ["ok", "degraded", "failed"],
+    "page_required_keys": ["index", "role", "claim", "anchors", "fit", "notes_ok", "status"]
+  }
 }

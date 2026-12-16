@@ -1,63 +1,109 @@
 {
-  "case_id": "evidence_v0.7.0",
-  "one_click_case": {
+  "case_id": "evidence_v0.7.2",
+  "main_case_12p": {
     "status": "ok",
-    "page_count": 4,
+    "page_count": 12,
+    "planned_page_count": 12,
+    "pdf_page_count": 12,
     "version": 2,
-    "limits": [],
-    "edit_apply": {
-      "applied": 3,
-      "rejected": [],
-      "requested": 3,
-      "returncode": 0,
-      "version": 2
-    },
-    "preview_ok": true,
-    "typography": {
-      "available": true,
-      "caption_min_font_pt": null,
-      "cjk_ok": true,
-      "deck_min_font_pt": 9.0,
-      "english_fallback": false,
-      "font_floor_pt": 13,
-      "pages_at_font_floor": [],
-      "pages_at_font_floor_count": 0,
-      "text_min_font_pt": 28.0
-    },
-    "planned_page_count": 4,
-    "pdf_page_count": 4,
-    "page_count_source": "pdf"
+    "edits_requested": 3,
+    "edits_applied": 3,
+    "edits_rejected": 0,
+    "export_ok": true,
+    "guard": true,
+    "preview_ok": true
   },
-  "main_case": {
-    "status": "ok",
-    "page_count": 6,
-    "version": 2,
-    "typography": {
-      "available": true,
-      "caption_min_font_pt": 9.0,
-      "cjk_ok": true,
-      "deck_min_font_pt": 9.0,
-      "english_fallback": false,
-      "font_floor_pt": 13,
-      "pages_at_font_floor": [],
-      "pages_at_font_floor_count": 0,
-      "text_min_font_pt": 20.0
-    },
+  "one_page_case": {
+    "status": "partial",
+    "page_count": 1,
+    "planned_page_count": 1,
+    "pdf_page_count": 1,
+    "version": 1,
+    "edits_requested": 1,
+    "edits_applied": 0,
+    "edits_rejected": 1,
+    "export_ok": true,
+    "guard": true,
     "preview_ok": true,
-    "planned_page_count": 6,
-    "pdf_page_count": 6,
-    "page_count_source": "pdf"
+    "no_op": true,
+    "failure_codes": [
+      "INSUFFICIENT_PAGES"
+    ],
+    "limits": [
+      "INSUFFICIENT_PAGES",
+      "NO_OP"
+    ]
   },
   "main_edit_log_summary": {
     "changed_rows": 3,
     "edit_rows": 3,
     "font_size_changes": 0,
-    "layout_moves": 1,
+    "layout_moves": 0,
     "line_spacing_changes": 0,
     "non_target_moves": 0,
     "pass": true,
     "rows_with_instruction": 3,
     "versions": 2
+  },
+  "page_diff": {
+    "details": [
+      {
+        "change": "modified",
+        "fields": {
+          "notes": {
+            "from": "第 1 页讲稿：只讲一条主张。",
+            "to": "过渡：先交代这是一次 12 页组会汇报\n强调：本页只保留一条主张\n补充证据：细节留在材料索引"
+          }
+        },
+        "page": 1
+      },
+      {
+        "change": "modified",
+        "fields": {
+          "text": {
+            "T_title": {
+              "from": [
+                "材料与方法"
+              ],
+              "to": [
+                "研究背景与问题（组会版）"
+              ]
+            }
+          }
+        },
+        "page": 2
+      },
+      {
+        "change": "modified",
+        "fields": {
+          "text": {
+            "T_body": {
+              "from": [
+                "XRD 显示锐钛矿相为主，未出现金红石杂相。",
+                "BET 比表面积由 48.6 提高到 112.4 m2/g。",
+                "这一页用于验证压缩时保留数字并把长句截短，同时不改变模板字号、行距与版式，也不新增未经材料索引支持的数字。"
+              ],
+              "to": [
+                "XRD 显示锐钛矿相为主，未出现金红石杂相。",
+                "BET 比表面积由 48.6 提高到 112.4 m2/g。",
+                "这一页用于验证压缩时保留数字并把长句截短，同时不改变模板字号、行距与版式"
+              ]
+            }
+          }
+        },
+        "page": 3
+      }
+    ],
+    "diff_sha256": "f5729eabc92295dac645f6a45bb5cf7ed0164bef6303d4935acf79907d0b7296",
+    "from": 1,
+    "pages_changed": [
+      1,
+      2,
+      3
+    ],
+    "pages_from": 12,
+    "pages_to": 12,
+    "to": 2
   },
   "failure_branches": [
     {
@@ -81,8 +127,20 @@
     "page_count": 7,
     "planned_page_count": 6,
     "pdf_page_count": 7,
+    "version": 2,
+    "edits_requested": null,
+    "edits_applied": null,
+    "edits_rejected": null,
+    "export_ok": null,
+    "guard": null,
+    "preview_ok": true,
     "failure_codes": [
       "PAGE_COUNT_MISMATCH"
     ]
+  },
+  "selftest": {
+    "passed": 13,
+    "failed": 0,
+    "determinism": true
   }
 }

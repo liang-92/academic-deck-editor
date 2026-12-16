@@ -5,6 +5,8 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 # academic-deck-editor
 
+包体：v0.7.2，47 个文本文件；包内未压缩总字节 353,516（以包根 `compliance_check.py` 实测为准）；根目录 `gain_report.json` 为三例真实增益与耗时汇总。
+
 ## 什么时候用
 
 同一份论文要按不同受众改稿，或评审只要求改两页时用。判据：每次改动能落到具体页与元素，并能回退到任意一版。不适用：从零写论文、无文字层扫描件、纯视觉设计。
@@ -60,8 +62,11 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 ## 自查
 
+`python selftest/make_fixtures.py --out selftest/_fixtures`
 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest`
 
-11 项：`case_exp_12p`、`case_review_10p`、`case_theory_14p`、`edge_page_limit_4`、`revert_to_v1`、`edge_encrypted_pdf`、`starting_deck_edits_4p`（3 条 edits 实际生效 3、compress 走文本框 fallback、真实 PDF）、`page_count_mismatch`（计划 6 页、PDF 7 页 → `partial` + `PAGE_COUNT_MISMATCH`）、`determinism_rerun`、`isolation_and_trace`（5 子检查）、`nl_instruction_parse`（9 op 全覆盖/低置信度拒绝/端到端回溯）。
+夹具缺失时 `run_selftest.py` 会自动调用 `make_fixtures.py` 生成；生成失败时输出 `FIXTURES_GENERATE_FAILED` 等明确 JSON 错误并返回非零，不抛 traceback。
 
-`python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run`：查文件数/单文件/总量/SKILL 体积/符号链接/非法字符。
+13 项：`case_exp_12p`、`case_review_10p`、`case_theory_14p`、`edge_page_limit_4`、`revert_to_v1`、`edge_encrypted_pdf`、`starting_deck_edits_4p`（3 条 edits 实际生效 3、compress 走文本框 fallback、真实 PDF）、`starting_deck_12p`（12 页导入 + 3 条 edits 3/3、version 2、page_diff）、`starting_deck_1p`（1 页 no-op、`INSUFFICIENT_PAGES`）、`page_count_mismatch`（计划 6 页、PDF 7 页 → `partial` + `PAGE_COUNT_MISMATCH`）、`determinism_rerun`、`isolation_and_trace`（5 子检查）、`nl_instruction_parse`（9 op 全覆盖/低置信度拒绝/端到端回溯）。
+
+`python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run --exclude examples/_fixtures --exclude examples/_run`：查文件数/单文件/总量/SKILL 体积/符号链接/非法字符。

@@ -1,7 +1,9 @@
-"""题 B 自测：五个场景骨架 + 两个边界 + 回退 + 页数门禁 + 确定性，共 11 项检查。
+"""题 B 自测：五个场景骨架 + 两个边界 + 回退 + 页数门禁 + 确定性，共 13 项检查。
 
 用法：
+    python selftest/make_fixtures.py --out selftest/_fixtures
     python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest
+    夹具缺失时 run_selftest.py 会自动调用 make_fixtures.py 生成；生成失败输出明确 JSON 错误并返回非零。
 输出：
     <out>/test_report.json
 返回：
@@ -156,6 +158,95 @@ def starting_deck_edits_check(fixtures, out):
     return {"case": "starting_deck_edits_4p", "checks": checks, "summary": payload, "stderr": err}
 
 
+def starting_deck_12p_check(fixtures, out):
+    """12 页起始 deck + 3 条 edits：3/3 生效、version 2、export/guard/page_diff 全过。"""
+    base = out / "starting_deck_12p"
+    if base.exists():
+        shutil.rmtree(base)
+    code, payload, err = call(
+        [
+            str(PIPE),
+            "--case",
+            str(fixtures / "cases" / "case_starting_deck_12p.json"),
+            "--work",
+            str(base),
+            "--profile",
+            "group_meeting",
+        ]
+    )
+    result = read(base / "result.json") if (base / "result.json").exists() else {}
+    diff = result.get("page_diff")
+    diff_report = read(diff) if diff and Path(diff).exists() else {}
+    checks = {
+        "one_click_ran": code == 0 and bool(payload.get("guard")),
+        "status_ok": result.get("status") == "ok",
+        "pages_12": result.get("page_count") == 12 and result.get("pdf_page_count") == 12,
+        "edits_3_of_3": (result.get("edit_apply") or {}).get("applied") == 3
+        and not (result.get("edit_apply") or {}).get("rejected"),
+        "version_two": result.get("version") == 2,
+        "export_ok": bool((result.get("export") or {}).get("checked")),
+        "page_diff_present": bool(diff_report) and diff_report.get("pages_from") == 12 and diff_report.get("pages_to") == 12,
+    }
+    return {"case": "starting_deck_12p", "checks": checks, "summary": payload, "stderr": err}
+
+
+def starting_deck_1p_check(fixtures, out):
+    """1 页起始 deck：编辑必须 no-op，状态非 ok，失败码点名 INSUFFICIENT_PAGES。"""
+    base = out / "starting_deck_1p"
+    if base.exists():
+        shutil.rmtree(base)
+    code, payload, err = call(
+        [
+            str(PIPE),
+            "--case",
+            str(fixtures / "cases" / "case_starting_deck_1p.json"),
+            "--work",
+            str(base),
+            "--profile",
+            "group_meeting",
+        ]
+    )
+    result = read(base / "result.json") if (base / "result.json").exists() else {}
+    codes = {f.get("code") for f in result.get("failures", [])}
+    checks = {
+        "returncode_ok": code == 0,
+        "status_not_ok": result.get("status") == "partial",
+        "pages_1": result.get("page_count") == 1,
+        "edits_no_op": (result.get("edit_apply") or {}).get("applied") == 0
+        and (result.get("edit_apply") or {}).get("no_op") is True,
+        "insufficient_named": "INSUFFICIENT_PAGES" in codes,
+        "no_op_limit": "NO_OP" in (result.get("limits") or []),
+    }
+    return {"case": "starting_deck_1p", "checks": checks, "summary": payload, "stderr": err}
+
+
+def ensure_fixtures(fixtures):
+    """夹具缺失时自动调用 make_fixtures.py 生成；任何失败都返回明确错误，不抛 traceback。"""
+    required = [
+        fixtures / "cases" / "case_exp_12p.json",
+        fixtures / "cases" / "case_starting_deck_12p.json",
+        fixtures / "starting_deck" / "bad_deck_12p.pptx",
+        fixtures / "starting_deck" / "bad_deck_1p.pptx",
+        fixtures / "template.pptx",
+    ]
+    if all(p.exists() for p in required):
+        return True, {"fixtures": str(fixtures), "generated": False}
+    maker = ROOT / "selftest" / "make_fixtures.py"
+    if not maker.exists():
+        return False, {"code": "FIXTURES_MISSING", "detail": "缺少自测夹具且找不到 selftest/make_fixtures.py", "fixtures": str(fixtures)}
+    try:
+        proc = subprocess.run([sys.executable, str(maker), "--out", str(fixtures)], capture_output=True, text=True, encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        return False, {"code": "FIXTURES_GENERATE_FAILED", "detail": "调用 make_fixtures.py 失败：%s" % exc, "fixtures": str(fixtures)}
+    if proc.returncode != 0:
+        detail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-500:]
+        return False, {"code": "FIXTURES_GENERATE_FAILED", "detail": detail or ("make_fixtures.py rc=%d" % proc.returncode), "fixtures": str(fixtures)}
+    missing = [str(p) for p in required if not p.exists()]
+    if missing:
+        return False, {"code": "FIXTURES_INCOMPLETE", "detail": "生成后仍缺关键夹具：%s" % "，".join(missing), "fixtures": str(fixtures)}
+    return True, {"fixtures": str(fixtures), "generated": True}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fixtures", default="selftest/_fixtures")
@@ -163,6 +254,10 @@ def main():
     args = ap.parse_args()
     fixtures = Path(args.fixtures).resolve()
     out = Path(args.out).resolve()
+    ok, fixture_info = ensure_fixtures(fixtures)
+    if not ok:
+        print(json.dumps({"passed": 0, "failed": 1, "determinism": False, "error": fixture_info}, ensure_ascii=False))
+        return 1
     out.mkdir(parents=True, exist_ok=True)
 
     cases = [
@@ -205,6 +300,8 @@ def main():
     results.append({"case": "edge_encrypted_pdf", "checks": checks, "summary": payload, "stderr": err})
 
     results.append(starting_deck_edits_check(fixtures, out))
+    results.append(starting_deck_12p_check(fixtures, out))
+    results.append(starting_deck_1p_check(fixtures, out))
 
     # 确定性：同一 case 再跑一次，结构快照哈希必须一致
     checks, payload, err, again = run_case(fixtures, out, cases[0][0], cases[0][1], 8, False)
@@ -284,7 +381,7 @@ def main():
 
     passed = sum(1 for r in results if all(r["checks"].values()))
     failed = len(results) - passed
-    report = {"passed": passed, "failed": failed, "determinism": determinism, "results": results}
+    report = {"passed": passed, "failed": failed, "determinism": determinism, "fixtures": fixture_info, "results": results}
     (out / "test_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"passed": passed, "failed": failed, "determinism": determinism}, ensure_ascii=False))
     return 0 if failed == 0 else 1

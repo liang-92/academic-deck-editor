@@ -91,8 +91,22 @@ def run_import(case, case_path, work, args, base_args):
 
     call("deck_state.py", ["record", "--pptx", str(work / "deck.pptx"), "--work", str(work), "--label", "v1 导入 deck"])
     ops = case.get("edits") or []
+    imported_pages = len((common.read_json(work / "page_plan.json") or {}).get("pages") or [])
     edit_summary = {"requested": len(ops), "applied": 0, "rejected": [], "version": 1}
-    if ops:
+    if ops and imported_pages < 2:
+        write_json(work / "edits.json", ops)
+        edit_summary = {
+            "requested": len(ops),
+            "applied": 0,
+            "rejected": [
+                {"op": op.get("op"), "page": op.get("page"), "reason": "INSUFFICIENT_PAGES", "action": "no_op"}
+                for op in ops
+            ],
+            "version": 1,
+            "no_op": True,
+            "reason": "INSUFFICIENT_PAGES:%d" % imported_pages,
+        }
+    elif ops:
         write_json(work / "edits.json", ops)
         edit_rc, edit_payload = call("edit_page.py", ["--work", str(work), "--ops", str(work / "edits.json")])
         edit_summary = {
@@ -107,10 +121,25 @@ def run_import(case, case_path, work, args, base_args):
     else:
         call("export_verify.py", ["--work", str(work), "--pptx", str(work / "deck.pptx"), "--pdf", str(work / "deck.pdf")])
     call("fit_check.py", ["--work", str(work)])
+    versions = len(common.read_json(work / "history.json").get("versions", []))
+    if versions >= 2:
+        call("page_diff.py", ["--work", str(work), "--from", str(versions - 1), "--to", str(versions)])
     call("make_result.py", base_args + ["--out", str(work / "result.json")])
     result = common.read_json(work / "result.json")
     result["edit_apply"] = edit_summary
-    if ops:
+    if versions >= 2:
+        diff_path = work / ("diff_v%d_v%d.json" % (versions - 1, versions))
+        result["page_diff"] = str(diff_path) if diff_path.exists() else None
+    if edit_summary.get("no_op"):
+        result["no_op"] = True
+        result.setdefault("failures", []).append(
+            {"code": "INSUFFICIENT_PAGES", "detail": "起始 deck 只有 %d 页；%d 条编辑全部 no-op，未静默修改" % (imported_pages, len(ops))}
+        )
+        result["status"] = "partial"
+        for code in ("INSUFFICIENT_PAGES", "NO_OP"):
+            if code not in (result.get("limits") or []):
+                result.setdefault("limits", []).append(code)
+    elif ops:
         if edit_summary["rejected"]:
             result.setdefault("failures", []).append(
                 {"code": "EDIT_OPS_REJECTED", "detail": "%d/%d 条编辑未生效" % (len(edit_summary["rejected"]), len(ops))}
@@ -128,7 +157,14 @@ def run_import(case, case_path, work, args, base_args):
     elif "STARTING_DECK_IMPORT_ONLY" not in (result.get("limits") or []):
         result.setdefault("limits", []).append("STARTING_DECK_IMPORT_ONLY")
     write_json(work / "result.json", result)
+    result["edits_requested"] = edit_summary["requested"]
+    result["edits_applied"] = edit_summary["applied"]
+    result["edits_rejected"] = len(edit_summary["rejected"])
+    result["export_ok"] = bool(common.read_json(work / "export_verify.json").get("ok"))
+    write_json(work / "result.json", result)
     rc, guard = call("contract_guard.py", ["--case", str(case_path), "--result", str(work / "result.json"), "--index", str(work / "paper_index.json")])
+    result["guard"] = bool(guard.get("ok"))
+    write_json(work / "result.json", result)
     summary = {
         "status": result["status"],
         "pages": result["page_count"],

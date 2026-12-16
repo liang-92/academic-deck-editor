@@ -1,3 +1,25 @@
+## v1.6.0 / 提交包 v0.7.2（根增益报告、契约显式化与提交说明三块）
+
+包体：47 个文本文件；包内未压缩总字节 353,516（以包根 `compliance_check.py` 实测为准）。
+
+- 将示例目录下的增益汇总迁移为根目录 `gain_report.json`（文件数保持 47，未新增文件）：保留 n=3 真实基线 vs 技能指标，并新增 `efficiency` 分项，记录本机 `time.perf_counter` 实测墙钟耗时与命令级轮次——每个 case 2 条命令（`run_pipeline.py` + `baseline_compare.py`）、6 条命令全部 rc=0、0 重试；主路径平均 7.876 s、基线对照 4.677 s、单 case 合计平均 12.553 s，逐例为 13.03 / 12.755 / 11.874 s。
+- `examples/case_exp.json` 显式补入 `output_contract`（`required_fields`、`status_enum`、`page_status_enum`、`page_required_keys`，与 `scripts/common.py` 默认契约和 `scripts/contract_guard.py` 校验口径一致），文档化主路径 `contract_guard.py` 返回 0。
+- `SUBMISSION.md` 增加“好任务 / 好作品 / 好效果”三块明确标题与摘要，原有“一、这是什么”至“八、复现”全部保留；`examples/README.md` 同步说明 `output_contract` 与根 `gain_report.json`。
+- 同步 `README.md`、`SUBMISSION.md`、`SKILL.md`、`references/rubric-map.md`、`examples/edit_log.md`、`examples/result_evidence.json`、`examples/selftest_output.txt` 的路径与版本标识为 v0.7.2；功能逻辑不改，12p/1p/失败分支/自测/干净解压行为保持 v0.7.1 冻结态。
+
+## v1.5.0 / 提交包 v0.7.1（夹具、12 页编辑与 1 页 no-op）
+
+包体：47 个文本文件；包内未压缩总字节 344,140（以包根 `compliance_check.py` 实测为准）。
+
+- 新增 `examples/make_demo.py`：纯代码生成 12 页 / 1 页 starting_deck、模板与 case；包内不携带 PPTX/PDF。
+- `make_fixtures.build_starting_deck` 支持 `pages`、`case_id`、`filename`、`edits`，新增 12p 与 1p case；12p 三条 edits 为 retitle 第 2 页、set_notes 第 1 页、compress 第 3 页。
+- `run_pipeline.run_import` 对 1 页 deck 明确写 `INSUFFICIENT_PAGES` + `NO_OP`，`edits_applied=0`，`status=partial`，不静默编辑。
+- `result.json` 增加顶层 `edits_requested/edits_applied/edits_rejected/export_ok/guard`，与 stdout 摘要一致；导入路径补 `page_diff`。
+- 12p 实测 `status=ok`、12 页、PDF 12 页、`version=2`、3/3 生效、`export_ok=true`、`guard=true`、`preview_ok=true`；1p 实测 `partial`、0/1、`no_op=true`。
+- 自测新增 12p 与 1p 检查，全量 13/0（原 11/0）。
+- 新增真实 12p `examples/edit_log.md`、`examples/result_evidence.json` 与三例 gain 聚合。
+- `selftest/run_selftest.py` 新增 `ensure_fixtures()`：关键夹具缺失时自动调用 `selftest/make_fixtures.py --out <fixtures>` 生成，生成失败输出 `FIXTURES_MISSING` / `FIXTURES_GENERATE_FAILED` / `FIXTURES_INCOMPLETE` 的明确 JSON 并返回 1，不再抛 `FileNotFoundError` traceback；报告增加 `fixtures.generated` 字段。干净解压后直接运行 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` 两次均 13/13、`failure_branches` 3/3；`SKILL.md` 自查命令改为两步并注明自动生成。
+
 ## v1.4.0 / 提交包 v0.7.0（第一轮平台实测后补证）
 
 包体：46 个文本文件；包内未压缩总字节 323062（与包外 05_四件套.json 一致）。
@@ -9,7 +31,7 @@
 - 新增 `edit_log.py`：逐条记录指令、页、元素、改前、改后；`result.json` 增加 `edit_log`、`layout_diff`、`failure_branches`。
 - 修复 `rewrite()` 清空文本后丢失字号/行距的问题，压缩正文时保留原字号与行距。
 - 新增三类失败分支实测：目标形状缺失、正文占位符为空、字体未安装。
-- 新增 `examples/edit_log.md`、`examples/result_evidence.json`、`examples/gain_compare.json`、`examples/selftest_output.txt` 与 `references/rubric-map.md`。
+- 新增 `examples/edit_log.md`、`examples/result_evidence.json`、源目录增益汇总（v0.7.2 起移至根 `gain_report.json`）、`examples/selftest_output.txt` 与 `references/rubric-map.md`。
 # CHANGELOG
 
 ## v1.3（第三轮复核）

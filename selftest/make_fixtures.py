@@ -402,8 +402,8 @@ def make_case(paper, template, case_id, deck, out_dir, extra=None):
     return path
 
 
-def build_starting_deck(out):
-    """生成 8 页错版式起始 deck 与导入用例，供 starting_deck + edits 验收。"""
+def build_starting_deck(out, pages=8, case_id="case_starting_deck_8p", filename="bad_deck_8p.pptx", edits=None):
+    """生成错版式起始 deck 与导入用例，供 starting_deck + edits 验收。"""
     deck_dir = out / "starting_deck"
     deck_dir.mkdir(parents=True, exist_ok=True)
     titles = [
@@ -415,22 +415,30 @@ def build_starting_deck(out):
         "稳定性验证",
         "局限与展望",
         "结论",
+        "补充分析一",
+        "补充分析二",
+        "补充分析三",
+        "补充分析四",
     ]
     bodies = [
         ["四环素与磺胺甲恶唑是两类常见抗生素污染物。", "现有光催化材料太阳光利用率不足 5%。", "本研究要回答降解率与矿化度能否同时提高。"],
         ["采用溶胶-凝胶法制备 N 掺杂 TiO2/生物炭。", "考察掺杂量、煅烧温度与初始 pH 三个因素。", "以 300 W 氙灯模拟太阳光，反应 120 min。"],
-        ["XRD 显示锐钛矿相为主，未出现金红石杂相。", "BET 比表面积由 48.6 提高到 112.4 m2/g。", "XPS 证实 N 以间隙位掺杂进入晶格。"],
+        ["XRD 显示锐钛矿相为主，未出现金红石杂相。", "BET 比表面积由 48.6 提高到 112.4 m2/g。", "这一页用于验证压缩时保留数字并把长句截短，同时不改变模板字号、行距与版式，也不新增未经材料索引支持的数字。"],
         ["最优条件下降解率 96.4%，TOC 去除率 78.2%。", "对照 P25 的降解率为 61.3%，差异显著。", "5 次循环后活性保持 90.2%。"],
         ["超氧自由基与空穴是主要活性物种。", "N 掺杂窄化带隙至 2.65 eV。", "生物炭抑制电子-空穴复合。"],
         ["钛溶出量低于 0.04 mg/L。", "反应 120 min 后发光细菌抑制率由 38.6% 降至 12.4%。", "出水毒性随反应时间下降。"],
         ["煅烧温度由 400 降至 350 ℃ 可减小晶粒。", "但结晶度下降，降解率降低约 4 个百分点。", "真实水体中的共存离子影响仍需验证。"],
         ["N 掺杂 TiO2/生物炭在 120 min 内降解 96.4%。", "矿化度 78.2%，循环稳定性 90.2%。", "后续将开展中试与真实水体验证。"],
+        ["补充分析一：比表面积与孔容同步增加。", "孔径分布在 3.8 nm 附近出现峰值。", "该结果支持吸附-催化协同机制。"],
+        ["补充分析二：pH 升高使表面负电荷增加。", "在 pH 7 时四环素吸附量达到 18.6 mg/g。", "吸附贡献约占总去除率的 21.3%。"],
+        ["补充分析三：共存离子试验中 Cl- 影响最小。", "HCO3- 使降解率下降 9.8%。", "腐殖酸在 10 mg/L 时抑制率为 14.2%。"],
+        ["补充分析四：中试建议采用 350 ℃ 煅烧。", "连续运行 72 h 后活性保持 88.5%。", "后续需补做真实水体长期试验。"],
     ]
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
-    for i, (title, body) in enumerate(zip(titles, bodies), start=1):
+    for i, (title, body) in enumerate(zip(titles[:pages], bodies[:pages]), start=1):
         slide = prs.slides.add_slide(blank)
         t = slide.shapes.add_textbox(Inches(0.1), Inches(0.05), Inches(3.2), Inches(0.5))
         t.name = "T_title"
@@ -447,23 +455,23 @@ def build_starting_deck(out):
                 r.font.size = Pt(10)
         f = slide.shapes.add_textbox(Inches(0.1), Inches(7.0), Inches(6.0), Inches(0.2))
         f.name = "T_footer"
-        f.text_frame.text = "导入 deck · %d / 8" % i
+        f.text_frame.text = "导入 deck · %d / %d" % (i, pages)
         for p in f.text_frame.paragraphs:
             for r in p.runs:
                 r.font.size = Pt(7)
         slide.notes_slide.notes_text_frame.text = "第 %d 页讲稿：只讲一条主张。" % i
-    deck = deck_dir / "bad_deck_8p.pptx"
+    deck = deck_dir / filename
     prs.save(str(deck))
     case = {
-        "case_id": "case_starting_deck_8p",
+        "case_id": case_id,
         "task": "academic_deck_edit",
         "paper": str((out / "papers" / "experimental.pdf").resolve()),
         "template": str((out / "template.pptx").resolve()),
         "starting_deck": str(deck.resolve()),
         "deck": {
-            "max_pages": 8,
-            "target_pages": 8,
-            "time_minutes": 8,
+            "max_pages": pages,
+            "target_pages": pages,
+            "time_minutes": pages,
             "lang": "zh",
             "audience": "group_meeting",
             "ratio": "16:9",
@@ -471,7 +479,9 @@ def build_starting_deck(out):
         },
         "venue": "课题组组会",
     }
-    (out / "cases" / "case_starting_deck_8p.json").write_text(
+    if edits:
+        case["edits"] = edits
+    (out / "cases" / ("%s.json" % case_id)).write_text(
         json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
 
@@ -507,6 +517,15 @@ def main():
             "template.pptx",
             "case_exp_12p",
             {"max_pages": 12, "lang": "zh", "audience": "group_meeting", "ratio": "16:9", "min_evidence_pages": 3},
+            out / "cases",
+        )
+    )
+    cases.append(
+        make_case(
+            "papers/experimental.pdf",
+            "template.pptx",
+            "case_exp_8p",
+            {"max_pages": 8, "target_pages": 8, "lang": "zh", "audience": "group_meeting", "ratio": "16:9", "min_evidence_pages": 2},
             out / "cases",
         )
     )
@@ -566,6 +585,26 @@ def main():
     )
     build_starting_deck(out)
     cases.append(out / "cases" / "case_starting_deck_8p.json")
+    build_starting_deck(
+        out,
+        pages=12,
+        case_id="case_starting_deck_12p",
+        filename="bad_deck_12p.pptx",
+        edits=[
+            {"op": "retitle", "page": 2, "text": "研究背景与问题（组会版）"},
+            {"op": "set_notes", "page": 1, "transition": "先交代这是一次 12 页组会汇报", "emphasis": "本页只保留一条主张", "backup": "细节留在材料索引"},
+            {"op": "compress", "page": 3, "max_chars": 48, "max_bullets": 3},
+        ],
+    )
+    cases.append(out / "cases" / "case_starting_deck_12p.json")
+    build_starting_deck(
+        out,
+        pages=1,
+        case_id="case_starting_deck_1p",
+        filename="bad_deck_1p.pptx",
+        edits=[{"op": "retitle", "page": 1, "text": "单页 deck 不应被静默编辑"}],
+    )
+    cases.append(out / "cases" / "case_starting_deck_1p.json")
     print(json.dumps({"out": str(out), "cases": [p.name for p in cases]}, ensure_ascii=False))
     return 0
 
