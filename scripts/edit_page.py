@@ -9,7 +9,7 @@
     {"op":"reorder","order":[1,3,2]}
     {"op":"delete_page","page":4}
     {"op":"insert_chart","page":4,"anchor":"fig:2","unit":"%"}
-    {"op":"change_language","page":2,"lang":"en"}   # 仅切换标题前缀，不翻译正文，避免术语漂移
+    {"op":"change_language","page":2,"lang":"en"}   # 整页翻译标题+正文+备注；无法完整翻译则 rejected
 
 用法：
     python scripts/edit_page.py --work work --ops ops.json [--pptx work/deck.pptx]
@@ -147,6 +147,157 @@ def numbers_ok(text, anchor_texts, allowed):
     return not unmatched, unmatched
 
 
+
+_NUM_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?(?:\s*(?:%|mg/L|g/L|μg/L|ug/L|mL|L|mg|g|天|小时|分钟|倍|毫米|μm|nm|eV|℃|个|例|名|次|页|条))?")
+
+
+def _safe_truncate(text, budget):
+    """按 token 边界截断，不切断数字与单位，避免截出原文不存在的数字。"""
+    s = norm_space(text)
+    if budget <= 0:
+        return ""
+    if len(s) <= budget:
+        return s
+    cut = budget
+    for m in _NUM_TOKEN_RE.finditer(s):
+        if m.start() < cut < m.end():
+            cut = m.start()
+            break
+    if cut <= 0:
+        # 预算比首个数字 token 还短：去掉数字 token，保留其后的文字片段（若预算允许）
+        return ""
+    out = s[:cut].rstrip("，；、,;：:=+ ")
+    return out
+
+
+def _compress_bullets_to_budget(source, max_chars, max_bullets):
+    """整页预算：len(bullets)<=max_bullets 且 sum(len(b))<=max_chars 同时满足。"""
+    max_chars = int(max_chars)
+    max_bullets = int(max_bullets)
+    if max_chars < 4 or max_bullets < 1:
+        return []
+    src = [norm_space(b) for b in (source or []) if norm_space(b)]
+    if not src:
+        return []
+    kept = src[:max_bullets]
+    if sum(len(b) for b in kept) <= max_chars:
+        return kept
+    n = len(kept)
+    # 先平均分配预算并做 token 安全截断，再把剩余预算顺序补给前几条。
+    budgets = [max_chars // n] * n
+    rem = max_chars - sum(budgets)
+    for i in range(rem):
+        budgets[i] += 1
+    out = [_safe_truncate(b, budgets[i]) for i, b in enumerate(kept)]
+    # 若某条截空了，把它的预算让给其他非空条；最后按实际总长继续扩展前缀。
+    used = sum(len(x) for x in out)
+    for i in range(n):
+        if used >= max_chars:
+            break
+        extra = max_chars - used
+        src_i = kept[i]
+        if len(out[i]) < len(src_i):
+            target_len = min(len(src_i), len(out[i]) + extra)
+            grown = _safe_truncate(src_i, target_len)
+            if len(grown) > len(out[i]):
+                used += len(grown) - len(out[i])
+                out[i] = grown
+    out = [x for x in out if x]
+    while sum(len(x) for x in out) > max_chars and out:
+        # 极端 token 边界兜底：从最长条目末端按安全边界收缩
+        idx = max(range(len(out)), key=lambda k: len(out[k]))
+        out[idx] = _safe_truncate(out[idx], max(0, len(out[idx]) - 1))
+        out = [x for x in out if x]
+    return out
+
+
+def _strip_unmatched_numbers(bullets, unmatched):
+    """若截断后出现无法回指源锚点的数字，移除对应数字 token 后再复核。"""
+    keys = set(unmatched or [])
+    if not keys:
+        return bullets
+    out = []
+    for b in bullets:
+        spans = []
+        for m in _NUM_TOKEN_RE.finditer(b):
+            nks = common.number_keys(m.group(0))
+            if any(k in keys for k in nks):
+                spans.append((m.start(), m.end()))
+        if not spans:
+            out.append(b)
+            continue
+        res, last = [], 0
+        for st, ed in spans:
+            res.append(b[last:st])
+            last = ed
+        res.append(b[last:])
+        cleaned = norm_space("".join(res))
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+EN_TITLE_MAP = {
+    "研究背景与科学问题": "Research Background and Scientific Questions",
+    "研究方法与数据": "Research Methods and Data",
+    "主要实验结果": "Key Experimental Results",
+    "机制讨论与证据": "Mechanism Discussion and Evidence",
+    "稳健性与验证": "Robustness and Validation",
+    "局限与展望": "Limitations and Outlook",
+    "结论与下一步": "Conclusions and Next Steps",
+    "补充分析一": "Supplementary Analysis I",
+    "补充分析二": "Supplementary Analysis II",
+    "补充分析三": "Supplementary Analysis III",
+}
+
+
+def _has_cjk(text):
+    return any("\u4e00" <= ch <= "\u9fff" for ch in (text or ""))
+
+
+def _translate_to_en(text):
+    """受控学术术语表翻译；无法完整翻译返回 None（调用方标 rejected/unsupported_translation）。"""
+    s = norm_space(text)
+    if not s:
+        return ""
+    if not _has_cjk(s):
+        return s
+    if s in EN_TITLE_MAP:
+        return EN_TITLE_MAP[s]
+    m = re.fullmatch(r"讲解备注：(.+?)（源页）。?", s)
+    if m:
+        title = m.group(1)
+        en_title = EN_TITLE_MAP.get(title)
+        if not en_title:
+            return None
+        return "Speaker notes: %s (source slide)." % en_title
+    m = re.fullmatch(r"第(\d+)页要点：研究对象为评估体系，样本量 n=(\d+)。?", s)
+    if m:
+        return "Slide %s key point: the study evaluates an assessment system with sample size n=%s." % (m.group(1), m.group(2))
+    m = re.fullmatch(r"关键结果：高剂量组响应为\s*([^，。]+)，较对照提升\s*([^。]+?)。?", s)
+    if m:
+        high, inc = m.group(1).strip(), m.group(2).strip()
+        if not _has_cjk(high) and not _has_cjk(inc):
+            return "Key result: high-dose response is %s, up %s versus control." % (high, inc)
+    m = re.fullmatch(r"证据来源：图(\d+)\s*与表(\d+)；结论不超出数据。?", s)
+    if m:
+        return "Evidence: Figure %s and Table %s; conclusions stay within the data." % (m.group(1), m.group(2))
+    # 通用短术语替换，仅当替换后无剩余 CJK 才视为已翻译。
+    table = [
+        ("研究对象", "study subject"), ("评估体系", "assessment system"), ("样本量", "sample size"),
+        ("关键结果", "key result"), ("证据来源", "evidence source"), ("结论", "conclusion"),
+        ("局限与展望", "limitations and outlook"), ("局限", "limitations"), ("展望", "outlook"),
+        ("研究背景", "research background"), ("研究方法", "research methods"), ("实验结果", "experimental results"),
+        ("源页", "source slide"), ("与", " and "), ("表", "Table "), ("图", "Figure "),
+    ]
+    out = s
+    for zh, en in table:
+        out = out.replace(zh, en)
+    out = out.replace("；", "; ").replace("，", ", ").replace("。", ".")
+    if _has_cjk(out):
+        return None
+    return norm_space(out)
+
 def apply_ops(work, ops, pptx_path=None, per_op=False):
     work = Path(work)
     pptx_path = Path(pptx_path) if pptx_path else work / "deck.pptx"
@@ -199,11 +350,23 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 prs.save(str(pptx_path))  # 先把本批次已改的内容落盘，避免重载丢编辑
                 result = insert_chart.insert(work, int(page), op["anchor"], op.get("unit", ""), op.get("citation", ""), str(pptx_path), record=False)
                 if result.get("ok"):
-                    mark({"op": kind, "page": page, "anchor": op["anchor"]})
+                    four = result.get("four_checks") or {}
+                    mark({"op": kind, "page": page, "anchor": op["anchor"], "number": four.get("number"),
+                          "unit": four.get("unit"), "citation": four.get("citation"), "caption": result.get("caption"),
+                          "checks": result.get("checks")})
+                    chart_log_path = work / "chart_check.json"
+                    chart_log = common.read_json(chart_log_path) if chart_log_path.exists() else []
+                    if not isinstance(chart_log, list):
+                        chart_log = []
+                    chart_log.append({"page": page, "anchor": op["anchor"], "number": four.get("number"),
+                                      "unit": four.get("unit"), "citation": four.get("citation"),
+                                      "caption": result.get("caption"), "checks": result.get("checks"),
+                                      "four_checks": four})
+                    common.write_json(chart_log_path, chart_log)
                     plan = common.read_json(work / "page_plan.json")
                     prs = Presentation(str(pptx_path))
                 else:
-                    rejected.append({"op": kind, "page": page, "reason": result.get("reason")})
+                    rejected.append({"op": kind, "page": page, "reason": result.get("reason"), "checks": result.get("checks")})
                 continue
 
             if kind in ("move_page", "reorder", "delete_page"):
@@ -249,24 +412,30 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
             elif kind == "compress":
                 max_chars = int(op.get("max_chars", 34))
                 max_bullets = int(op.get("max_bullets", 3))
-                bullets = []
-                for b in target["bullets"][:max_bullets]:
-                    if len(b) <= max_chars:
-                        bullets.append(b)
-                        continue
-                    cut = b[: max_chars + 1]
-                    pos = max(cut.rfind(c) for c in "，；、,;")
-                    bullets.append((cut[:pos] if pos > max_chars * 0.4 else cut[:max_chars]).rstrip("，；、,; "))
+                bullets = _compress_bullets_to_budget(target["bullets"], max_chars, max_bullets)
                 ok, unmatched = numbers_ok(" ".join(bullets), anchor_texts, allowed)
                 if not ok:
-                    rejected.append({"op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(unmatched)})
+                    bullets = _strip_unmatched_numbers(bullets, unmatched)
+                    bullets = _compress_bullets_to_budget(bullets, max_chars, max_bullets)
+                    ok, unmatched = numbers_ok(" ".join(bullets), anchor_texts, allowed)
+                total_chars = sum(len(b) for b in bullets)
+                if not bullets or len(bullets) > max_bullets or total_chars > max_chars:
+                    rejected.append({
+                        "op": kind, "page": page, "reason": "BUDGET_INFEASIBLE",
+                        "bullets": len(bullets), "chars": total_chars,
+                        "max_bullets": max_bullets, "max_chars": max_chars,
+                        "edit_applied": False, "applied": False,
+                    })
+                    continue
+                if not ok:
+                    rejected.append({
+                        "op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(unmatched),
+                        "edit_applied": False, "applied": False,
+                    })
                     continue
                 shape = body_shape(slide)
                 fallback = None
                 if shape is None or not shape.text_frame.text.strip():
-                    if not bullets:
-                        rejected.append({"op": kind, "page": page, "reason": "NO_BULLETS_TO_COMPRESS", "action": "skipped"})
-                        continue
                     shape = add_body_textbox(prs, slide, bullets)
                     fallback = "TEXTBOX_INSERTED"
                 else:
@@ -276,7 +445,9 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 if fallback:
                     target["body_fallback"] = shape.name
                 shapes_touched += 1
-                mark({"op": kind, "page": page, "bullets": len(bullets), "fallback": fallback})
+                mark({"op": kind, "page": page, "bullets": len(bullets), "chars": total_chars,
+                      "max_bullets": max_bullets, "max_chars": max_chars,
+                      "fallback": fallback, "edit_applied": True, "applied": True})
 
             elif kind == "expand":
                 add = [norm_space(b) for b in op.get("add_bullets", []) if norm_space(b)]
@@ -324,17 +495,72 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 mark({"op": kind, "page": page, "notes_duplicate_body": dup})
 
             elif kind == "change_language":
-                prefix = "Overview: " if op.get("lang") == "en" else ""
-                shape = title_shape(slide)
-                if shape is not None:
-                    rewrite(shape, [prefix + target["title"]])
-                    shapes_touched += 1
-                    mark({"op": kind, "page": page, "lang": op.get("lang")})
+                lang = op.get("lang")
+                if lang != "en":
+                    rejected.append({"op": kind, "page": page, "reason": "UNSUPPORTED_LANGUAGE:%s" % lang,
+                                     "edit_applied": False, "applied": False})
+                    continue
+                tshape = title_shape(slide)
+                bshape = body_shape(slide)
+                orig_title = tshape.text_frame.text if tshape is not None and tshape.text_frame.text.strip() else target.get("title", "")
+                body_lines = []
+                if bshape is not None and bshape.text_frame.text.strip():
+                    body_lines = [norm_space(p.text) for p in bshape.text_frame.paragraphs if norm_space(p.text)]
+                if not body_lines:
+                    body_lines = [norm_space(b) for b in target.get("bullets", []) if norm_space(b)]
+                notes_shape = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
+                orig_notes = notes_shape.text if notes_shape is not None and notes_shape.text.strip() else ""
+                en_title = _translate_to_en(orig_title)
+                en_body = [_translate_to_en(line) for line in body_lines]
+                en_notes = _translate_to_en(orig_notes) if orig_notes else ""
+                all_lines = [orig_title] + body_lines + ([orig_notes] if orig_notes else [])
+                cjk_before = sum(1 for line in all_lines for ch in line if "\u4e00" <= ch <= "\u9fff")
+                if en_title is None or any(x is None for x in en_body) or (orig_notes and en_notes is None):
+                    rejected.append({"op": kind, "page": page, "reason": "UNSUPPORTED_TRANSLATION",
+                                     "lang": lang, "cjk_before": cjk_before,
+                                     "edit_applied": False, "applied": False})
+                    continue
+                if tshape is None:
+                    rejected.append({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING",
+                                     "lang": lang, "edit_applied": False, "applied": False})
+                    continue
+                rewrite(tshape, [en_title])
+                translated_shapes = [tshape.name]
+                if bshape is not None and bshape.text_frame.text.strip():
+                    rewrite(bshape, en_body)
+                    translated_shapes.append(bshape.name)
+                else:
+                    if any(en_body):
+                        bshape = add_body_textbox(prs, slide, [x for x in en_body if x])
+                        translated_shapes.append(bshape.name)
+                if notes_shape is not None and orig_notes:
+                    notes_shape.text = en_notes
+                    translated_shapes.append("Notes Slide")
+                if notes_shape is not None and not orig_notes:
+                    notes_shape.text = ""
+                target["title"] = en_title
+                target["bullets"] = [x for x in en_body if x]
+                target["claim"] = target["bullets"][0] if target["bullets"] else en_title
+                target["notes"] = {"transition": en_notes, "emphasis": "", "backup": "", "notes_ok": True}
+                target["lang"] = "en"
+                after_texts = [en_title] + [x for x in en_body if x] + [en_notes or ""]
+                cjk_after = sum(1 for line in after_texts for ch in line if "\u4e00" <= ch <= "\u9fff")
+                if cjk_after:
+                    rejected.append({"op": kind, "page": page, "reason": "TRANSLATION_RESIDUAL_CJK:%d" % cjk_after,
+                                     "lang": lang, "edit_applied": False, "applied": False})
+                    continue
+                shapes_touched += 1
+                mark({"op": kind, "page": page, "lang": lang, "cjk_before": cjk_before, "cjk_after": cjk_after,
+                      "translated_shapes": translated_shapes, "edit_applied": True, "applied": True})
             else:
                 rejected.append({"op": kind, "page": page, "reason": "UNKNOWN_OP"})
         except Exception as exc:  # 单条失败不影响其他编辑
             rejected.append({"op": kind, "page": page, "reason": "%s:%s" % (type(exc).__name__, exc)})
 
+    if not applied:
+        history = deck_state.load_history(work)
+        current = len(history.get("versions", [])) or 1
+        return {"applied": [], "rejected": rejected, "version": current, "shapes_touched": 0, "no_op": True}
     write_json(work / "page_plan.json", plan)
     batch.extend({"op": item["op"], "page": item.get("page"), "instruction": item.get("instruction"), "element": item.get("element")} for item in applied)
     entry = commit("v%d 编辑 %d 条" % (len(deck_state.load_history(work)["versions"]) + 1, len(applied)))

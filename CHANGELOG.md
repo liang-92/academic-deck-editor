@@ -1,3 +1,58 @@
+## v1.11.0 / 提交包 v0.7.7（最终复核修复：master 闭包、整页压缩预算、整页翻译、短表与数字覆盖）
+
+包体：48 个文本文件（以包根 `compliance_check.py` 实测为准）。
+
+- `deck_state.py`：`master_digest` 只比较 slides 实际引用的 slideMaster/slideLayout/theme1 关系闭包，排除 notesMaster/notesSlide/theme2；`history_audit` 增 `master_parts`，重跑 A p1 后 all_master_unchanged=true 且无 MASTER_MODIFIED。
+- `edit_page.py`/`page_gold_check.py`：compress 改为整页预算（len(bullets)<=max_bullets 且 sum(len(b))<=max_chars），数字/单位安全截断不切断；不可行时 rejected/BUDGET_INFEASIBLE/NUMBER_LOST、applied=false；layout.pass 与 guard/result 同源，失败传播 `LAYOUT_AUDIT_FAILED`。
+- `edit_page.py`：change_language 整页翻译标题+正文+备注并核验 CJK=0（无法翻译 rejected/UNSUPPORTED_TRANSLATION，applied=false），不再只加英文前缀。
+- `material_index.py`/`deck_skeleton.py`：表格网格/对齐表/管道表/短表/不齐列解析；`enforce_coverage` 强制补表与论文关键数字覆盖，缺表/数字写 TABLE_MISSING/PAPER_NUMBER_MISSING/NUMBER_NOT_PLACED。
+- `export_verify.py`：字体替换兼容映射（Calibri→Carlito、Microsoft YaHei→Noto CJK 等）区分 compatible/unexpected，未知替换仍失败；保留默认执行非空 edits、空 edits 导入、拒绝不降级与 guard 终态复核。
+- 自测 16/16、determinism=true；最终复核 4 项关键错误清零（见 `fix_report.md` 与独立审计证据）。
+
+## v1.10.0 / 提交包 v0.7.6（提升轮：官方页数语义、编辑证据链、页级金标准与手工基线对照）
+
+包体：48 个文本文件（新增 `scripts/page_gold_check.py`）；包内未压缩总字节以包根 `compliance_check.py` 实测为准。
+
+- 页数语义对齐官方契约：顶层 `page_count` 改为最终成稿实际页数（PPTX 实际页数；仅 PDF 时取 PDF 页数；无输出为 0），`page_count_source` 枚举改为 `["pptx","pdf","none"]`；`planned_page_count` 单列计划页数，`pdf_page_count` 单列 PDF 实际页数。`common.py` 增 `pptx_page_count()`；`make_result.py`/`starting_deck.py`/`run_pipeline.py` 同步；`contract_guard.py` 重写 `page_count_semantics`，校验来源与真实产物一致、计划与最终不同记 `PAGE_COUNT_PLAN_VARIANCE`、最终与 PDF 不一致强制 `PAGE_COUNT_MISMATCH`。
+- 编辑证据链：`make_result.py` 新增 `history_audit`（每版 snapshot/pptx_backup/ops/target_pages、digest、页哈希链、真实回退匹配）、`page_diffs`（`diff_v*_v*.json` 的变化页/详情数/sha256/pass，修复列表形式 `pages_changed` 被解析为空的问题）、`edit_trace`、`page_gold`、`chart_audit`；`versions` 增快照与备份路径字段；`export` 增四查布尔值、导出字体/图片核对明细、`bounds_violations` 与 `pdf_sha256`；可选 artifacts 不存在时写 `null`。
+- 形状级隔离与真实回退：`trace_check.py` 新增 `shape_isolation_checks`，按每个目标页的 op 类型核对允许变化的形状，额外变更记 `UNEXPECTED_SHAPE_CHANGE`；历史回退新建版本并复用目标快照哈希，自测断言 `matches_version` 与回退后历史链一致。
+- 页级金标准：新增 `scripts/page_gold_check.py`，按 `case["page_gold"]` 校验页数、逐页标题/要点/备注/要点数/字数约束以及未改页与 v1 的页哈希；写 `page_gold_report.json`，未声明时 enabled=false/pass=true，失败返回 1；主路径 `run_pipeline.py` 在 `make_result` 前自动运行 trace 与 page_gold 检查，但不改变正常主状态。
+- 图表四件套：`insert_chart.py` 增加 `unit_present`/`four_checks`，单位只认显式 `unit`、锚点标题或图注，无单位拒绝 `UNIT_MISSING`；`edit_page.py` 写 `work/chart_check.json` 与 `edit_log`；自测覆盖拒绝与成功插入两条路径。
+- 手工编辑基线对照：`baseline_compare.py` 对 `starting_deck` 用例生成 `manual_baseline.pptx`、`manual_baseline_raw.json` 与 `gain_report.json`（版本快照、history、edit_log、隔离、回退、金标准、导出检查对比）；根 `gain_report.json` 替换为本轮实测。
+- 自测扩至 16 项并同步新契约；默认执行非空 `case["edits"]`、空/缺失 edits 只导入、被拒不降级、guard 终态复跑行为保持不变；文档、示例证据与缺陷日志同步。
+
+## v1.9.0 / 提交包 v0.7.5（`page_count_source` 语义修正与契约守卫同步）
+
+包体：47 个文本文件；包内未压缩总字节 384,693（以包根 `compliance_check.py` 实测为准）。
+
+- 修正 `result.page_count_source` 语义：`page_count` 与 `planned_page_count` 均取计划页数（`len(pages)`），`page_count_source` 固定为 `"plan"`；`pdf_page_count` 单列最终 PDF 实际页数（未渲染为 `null`），不再在存在 PDF 时把计划页数的来源误标为 `"pdf"`。`make_result.py` 与 `starting_deck.py` 同步；`starting_deck.finalize` 补算实际 PDF 页数并在计划/PDF 不一致时记录 `PAGE_COUNT_MISMATCH` 到 failures/limits，不改主状态。
+- 契约与守卫同步：`common.py` 默认契约、`examples/case_exp.json`、`selftest/make_fixtures.py` 的 `required_fields` 增加 `planned_page_count`/`pdf_page_count`/`page_count_source` 并声明 `page_count_source_enum=["plan","pdf"]`；`contract_guard.py` 新增 `page_count_semantics` 检查：`planned_page_count==page_count==len(pages)`、来源枚举合法、`plan` 对应计划页数、`pdf` 必须等于实际 PDF 页数、计划与 PDF 不一致时必须记录 `PAGE_COUNT_MISMATCH`。
+- 自测同步：`run_case`、12p 默认/显式/空 edits、1p 导入与越界编辑、页数偏差 6/7 用例均新增 `page_count_source=="plan"`、`planned_page_count==page_count` 检查；示例证据、README/SKILL/SUBMISSION/USAGE/rubric-map/defect_log 同步新语义与 v0.7.5。
+- 自测 13/13、`determinism=true`；失败分支 3/3；12p 主用例默认/显式 edits 均 3/3、version=2、status=ok；页数偏差 6/7 仍 status=ok + `PAGE_COUNT_MISMATCH`。
+
+## v1.8.0 / 提交包 v0.7.4（导入路径默认执行非空 edits，guard 终态复跑契约）
+
+包体：47 个文本文件；包内未压缩总字节 374,827（以包根 `compliance_check.py` 实测为准）。
+
+- 恢复第一轮默认编辑能力：`run_pipeline.run_import` 在 `case["edits"]` 非空且未显式关闭时默认执行 edits，写入 `edit_apply`/`edit_log`/`page_diff`；`apply_edits=true` 仍兼容，显式 `apply_edits=false` 可主动关闭；`edits` 为空列表或缺失时只导入，`status=ok`、`version=1`、`limits` 含 `STARTING_DECK_IMPORT_ONLY`，不报错不降级。
+- 删除的是编辑降级门禁，不是默认执行能力：被拒、no-op、returncode 非 0、页数失配仍只记录 `EDIT_OPS_REJECTED`/`EDIT_PIPELINE_FAILED` 到 `failures`/`limits`，有效 pptx 已写出时主状态保持 `ok`。
+- `guard` 写入时机与契约兼容：`finish_with_guard()` 先写契约字段并跑 `contract_guard.py`，通过后写入 `guard=true`，再对最终含 `guard` 的 `result.json` 复跑 `contract_guard.py` 并返回第二次结果；`guard` 不在一级 `required_fields` 中，但校验器允许额外字段，最终返回码 0。
+- 自测 `selftest/run_selftest.py` 更新回归：`starting_deck_12p` 增加“含 edits 但未写 apply_edits”默认执行 3/3、version=2、edit_log 3 行、page_diff 12→12 的检查；保留显式 `apply_edits=true` 兼容与空 edits 只导入检查；`starting_deck_1p` 覆盖空 edits 导入与未写 `apply_edits` 的越界编辑默认执行被拒、只记 `EDIT_OPS_REJECTED`、status 仍 ok。`selftest/make_fixtures.py` 的 1p 示例 case 改为空 edits；文档同步语义与版本号。
+- 自测 13/13、失败分支 3/3；主用例 12p 3/3、默认与显式路径均 `status=ok`、`guard=true`、`export_ok=true`。
+
+## v1.7.0 / 提交包 v0.7.3（恢复第一轮基线语义与默认导入只读）
+
+包体：47 个文本文件；包内未压缩总字节 366,099（以包根 `compliance_check.py` 实测为准）。
+
+- 恢复第一轮高分版导入主路径：`run_pipeline.run_import` 默认只导入、改版式与页序，不自动执行 `case["edits"]`，结果加 `STARTING_DECK_IMPORT_ONLY`（`status=ok`、`version=1`）；仅当案例显式声明 `apply_edits=true` 时才顺带执行 edits 并记录 `edit_apply`/`edit_log`。`examples/case_exp.json` 显式声明 `apply_edits=true`，文档化 12 页 + 3 条 edits 主路径仍为 3/3 生效。
+- 恢复第一轮主状态：`make_result.py` 与 `starting_deck.finalize` 在有效 `deck.pptx` 已写出时保持 `status=ok`；编辑被拒、no-op、页数偏差、无渲染器、母版/隔离等辅助检查只写 `failures`/`limits` 与逐页状态，不强制 `partial`。只有无有效 pptx 才 `failed`。
+- `page_count` 对齐 `pages` 数组长度（契约守卫稳定通过），PDF 实际页数保留在 `pdf_page_count`，不一致记 `PAGE_COUNT_MISMATCH` 但不改主状态。
+- `edits` 为空列表或缺失时视为零条编辑，不报错、不加版本；`edit_page.apply_ops` 在 0 条生效时不创建空版本并返回 `no_op=true`；无编辑版本时 `edit_log.summary.pass=true`，不再误伤正常导入。
+- 模板字体缺失不再硬切 Microsoft YaHei：保留模板声明的 `chosen=requested`，记录 `available=false` 与 `fallback_reason`，仅用已装字体做度量。
+- LibreOffice 导出改用独立临时档案并在短暂并发失败时重试 3 次，避免共用用户档案锁导致假 `NO_RENDERER`。
+- 自测 13/13、失败分支 3/3；主用例 12p 3/3、默认导入 12p 0 edits、1p 导入 ok、1p 显式编辑被拒 ok、页数不符 6/7 页 `page_count=6`/`pdf_page_count=7`/status ok。
+- 根 `gain_report.json` 保留 n=3 真实基线汇总与实测耗时/轮次，数值来自 v0.7.2 同代码主路径，未重新编造。
+
 ## v1.6.0 / 提交包 v0.7.2（根增益报告、契约显式化与提交说明三块）
 
 包体：47 个文本文件；包内未压缩总字节 353,516（以包根 `compliance_check.py` 实测为准）。

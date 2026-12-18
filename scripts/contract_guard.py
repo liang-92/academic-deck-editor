@@ -88,12 +88,53 @@ def guard(case, result_path, index_path=None):
     if indices != list(range(1, len(pages) + 1)):
         errors.append("pages 索引必须从 1 连续编号，实际 %r" % indices)
 
+    # 页数语义（对齐官方契约）：顶层 page_count 是最终成稿页数，必须等于最终 PPTX
+    # 实际页数（仅 PDF 时取 PDF 实际页数）；planned_page_count 只记录计划页数。
+    source_enum = contract.get("page_count_source_enum") or ["pptx", "pdf", "none"]
+    planned = result.get("planned_page_count")
+    pdf_count = result.get("pdf_page_count")
+    source = result.get("page_count_source")
+    page_count = result.get("page_count")
+    if not isinstance(page_count, int) or isinstance(page_count, bool) or page_count < 0:
+        errors.append("page_count=%r 非法，应为非负整数" % (page_count,))
+    if not isinstance(planned, int) or isinstance(planned, bool) or planned < 0:
+        errors.append("planned_page_count=%r 非法，应为非负整数" % (planned,))
+    if source is not None and source not in source_enum:
+        errors.append("page_count_source=%r 不在 %r" % (source, source_enum))
     pptx = result.get("pptx_path")
+    pdf = result.get("pdf_path")
+    pptx_pages = common.pptx_page_count(pptx) if pptx else None
+    if source == "pptx":
+        if pptx_pages is None:
+            errors.append("page_count_source=pptx 但 pptx_path 缺失或不可读取")
+        elif page_count != pptx_pages:
+            errors.append("page_count_source=pptx 但 page_count=%r 与 PPTX 实际页数 %r 不一致" % (page_count, pptx_pages))
+    elif pptx_pages is not None:
+        errors.append("最终 PPTX 存在（%d 页）时 page_count_source 必须为 pptx，实际 %r" % (pptx_pages, source))
+    if source == "pdf":
+        if pdf_count is None:
+            errors.append("page_count_source=pdf 但 pdf_page_count 为 null")
+        elif page_count != pdf_count:
+            errors.append("page_count_source=pdf 但 page_count=%r 与 pdf_page_count=%r 不一致" % (page_count, pdf_count))
+        if not pdf or not Path(pdf).exists():
+            errors.append("page_count_source=pdf 但 pdf_path 不存在")
+    if source == "none":
+        if page_count != 0:
+            errors.append("page_count_source=none 但 page_count=%r 非 0" % (page_count,))
+        if pptx_pages is not None or (pdf and Path(pdf).exists()):
+            errors.append("page_count_source=none 但仍存在有效 pptx/pdf 路径")
+    if pdf_count is not None:
+        if not isinstance(pdf_count, int) or isinstance(pdf_count, bool) or pdf_count < 0:
+            errors.append("pdf_page_count=%r 非法，应为非负整数或 null" % (pdf_count,))
+        elif page_count != pdf_count:
+            codes = {f.get("code") for f in (result.get("failures") or []) if isinstance(f, dict)}
+            if "PAGE_COUNT_MISMATCH" not in codes and "PAGE_COUNT_MISMATCH" not in set(result.get("limits") or []):
+                errors.append("pdf_page_count=%r 与最终成稿 page_count=%r 不一致但未记录 PAGE_COUNT_MISMATCH" % (pdf_count, page_count))
+
     if pptx and not Path(pptx).exists():
         errors.append("pptx_path 不存在：%s" % pptx)
-    if not pptx and result.get("status") != "failed":
+    if not pptx and result.get("status") != "failed" and source == "pptx":
         errors.append("非 failed 状态下 pptx_path 不能为空")
-    pdf = result.get("pdf_path")
     if pdf and not Path(pdf).exists():
         errors.append("pdf_path 不存在：%s" % pdf)
     if not pdf and not ({"NO_RENDERER", "PIPELINE_ABORTED"} & set(result.get("limits") or [])):
@@ -118,7 +159,7 @@ def guard(case, result_path, index_path=None):
     if "result_schema" in contract:
         validate_schema(result, contract["result_schema"], "result", errors)
 
-    return {"ok": not errors, "errors": errors, "checks": ["required_fields", "enums", "page_keys", "paths", "anchors", "schema"]}
+    return {"ok": not errors, "errors": errors, "checks": ["required_fields", "enums", "page_keys", "paths", "anchors", "schema", "page_count_semantics"]}
 
 
 def main():

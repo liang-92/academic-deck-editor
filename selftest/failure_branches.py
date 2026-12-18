@@ -131,7 +131,7 @@ def main():
         "chosen": typo.get("chosen"),
         "available": typo.get("available"),
         "fallback_reason": typo.get("fallback_reason"),
-        "degraded": "切换到已安装的 CJK 字体并记录 fallback_reason",
+        "degraded": "保留模板声明字体，记录缺失并改用已装字体度量，不硬改模板字体",
         "pass": bool(typo.get("available") is False and typo.get("chosen") and typo.get("fallback_reason")),
     })
 

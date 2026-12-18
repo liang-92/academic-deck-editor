@@ -92,6 +92,28 @@ def verify(work, pptx_path, pdf_path):
     normalized = {re.sub(r"^[A-Z]{6}\+", "", f) for f in pdf_fonts}
     used = {_norm(f) for f in normalized}
     substitute = sorted({f for f in facts["fonts"] if _norm(f) not in used})
+    # Linux/无商用字体环境：LibreOffice 会用度量兼容的开源字体替代（Calibri→Carlito、
+    # Arial→Liberation Sans、Microsoft YaHei→Noto Sans CJK/WenQuanYi 等）。这些替代
+    # 不影响版式与可读性，只记录为兼容替代，不判定导出失败；未知替换仍判失败。
+    compat_aliases = {
+        "calibri": ("carlito",),
+        "arial": ("liberationsans",),
+        "timesnewroman": ("liberationserif",),
+        "cambria": ("caladea",),
+        "microsoftyahei": ("notosanscjk", "notosanssc", "wenquanyizenhei", "wenquanyimicrohei"),
+        "simsun": ("notoserifcjk", "notosanscjk", "wenquanyizenhei"),
+        "simhei": ("notosanscjk", "wenquanyizenhei"),
+    }
+
+    def _compatible(expected):
+        key = _norm(expected)
+        aliases = compat_aliases.get(key, ())
+        if not aliases:
+            return False
+        return any(any(u.startswith(a) or a in u for a in aliases) for u in used)
+
+    compatible_sub = sorted({f for f in substitute if _compatible(f)})
+    unexpected_sub = sorted({f for f in substitute if f not in compatible_sub})
 
     # LibreOffice 会把模板装饰/背景图渲染成 PDF 图片对象；以封面页图片数为基线扣掉。
     # 某些图片(如柱状图)还会被转成矢量绘图，get_images 看不到，故 LibreOffice 用
@@ -112,7 +134,7 @@ def verify(work, pptx_path, pdf_path):
 
     checks = {
         "page_count": doc.page_count == facts["page_count"],
-        "fonts": not substitute,
+        "fonts": not unexpected_sub,
         "images": not image_mismatch,
         "bounds": not bounds_bad,
     }
@@ -126,6 +148,8 @@ def verify(work, pptx_path, pdf_path):
         "fonts_expected": facts["fonts"],
         "fonts_in_pdf": sorted(normalized),
         "font_substitution": substitute,
+        "font_substitution_compatible": compatible_sub,
+        "font_substitution_unexpected": unexpected_sub,
         "image_mismatch_pages": image_mismatch,
         "image_check_mode": image_mode,
         "background_images_per_page": bg,

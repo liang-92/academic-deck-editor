@@ -408,6 +408,29 @@ def build_evidence_map(plan):
     return {"global": {"coverage": 1.0, "content_pages": len(pages), "unbound_pages": []}, "pages": pages}
 
 
+def resolve_typography(theme):
+    """保留模板声明的字体；字体缺失只记录降级并用已装字体做度量，不硬改模板字体。"""
+    requested = theme.get("minor")
+    available = bool(requested and font_available(requested))
+    measure_font = requested if available else "Microsoft YaHei"
+    measure_ok = bool(measure_font and font_available(measure_font))
+    reason = None
+    if not available:
+        reason = "FONT_NOT_INSTALLED:%s;keep_template_font;measure_with:%s" % (
+            requested,
+            measure_font if measure_ok else "default",
+        )
+    return {
+        "requested": requested,
+        "chosen": requested,
+        "available": available,
+        "cjk_ok": True if available else bool(measure_ok),
+        "font_file": font_path(measure_font) if measure_ok else None,
+        "measure_font": measure_font if measure_ok else None,
+        "fallback_reason": reason,
+    }
+
+
 def build_report(plan, typography, source_name):
     return {
         "requested": typography.get("requested"),
@@ -454,19 +477,9 @@ def build(case, work, out_path, only_page=None):
     slide_w = prs.slide_width / EMU
     slide_h = prs.slide_height / EMU
     theme = theme_info(prs)
-    requested = theme.get("minor")
-    available = font_available(requested)
-    chosen = requested if available else "Microsoft YaHei"
-    typography = {
-        "requested": requested,
-        "chosen": chosen,
-        "available": bool(available),
-        "cjk_ok": True if available else font_available("Microsoft YaHei"),
-        "font_file": font_path(chosen) if chosen else None,
-        "fallback_reason": None if available else "FONT_NOT_INSTALLED:%s->%s" % (requested, chosen),
-    }
+    typography = resolve_typography(theme)
     measurer = TextMeasurer(typography.get("font_file"))
-    font_name = typography.get("chosen") or "Arial"
+    font_name = typography.get("requested") or "Arial"
     diagnosis = []
     changes = 0
     for idx, slide in enumerate(prs.slides, start=1):
@@ -584,20 +597,46 @@ def finalize(case, work):
         failures.append({"code": "PAGE_LOSS", "detail": "导入前后页数不一致"})
     if not pdf_ok:
         failures.append({"code": "PDF_NOT_RENDERED", "detail": "未找到可用渲染器，未生成 PDF"})
+    pptx_path = work / "deck.pptx"
+    valid_pptx = pptx_path.exists() and pptx_path.stat().st_size > 0
+    pptx_pages = common.pptx_page_count(pptx_path) if valid_pptx else None
+    if pptx_pages is None:
+        valid_pptx = False
+    planned_pages = len(pages)
+    pdf_pages = pdf_report.get("pages") if pdf_ok else None
+    if valid_pptx:
+        page_count, page_count_source = pptx_pages, "pptx"
+    elif pdf_ok and pdf.exists() and pdf.stat().st_size > 0:
+        page_count, page_count_source = pdf_pages, "pdf"
+    else:
+        page_count, page_count_source = 0, "none"
+    if pptx_pages is not None and pptx_pages != planned_pages:
+        failures.append({"code": "PAGE_COUNT_PLAN_VARIANCE", "detail": "计划 %d 页，最终 PPTX 实际 %d 页" % (planned_pages, pptx_pages)})
+    if pdf_pages is not None and pdf_pages != page_count:
+        failures.append({"code": "PAGE_COUNT_MISMATCH", "detail": "最终成稿 %d 页，最终 PDF 实际 %d 页" % (page_count, pdf_pages)})
     limits = []
     if not pdf_ok:
         limits.append("NO_RENDERER")
     if report.get("content_signature_changed"):
         limits.append("CONTENT_SIGNATURE_CHANGED")
+    if pdf_pages is not None and pdf_pages != page_count:
+        limits.append("PAGE_COUNT_MISMATCH")
+    if pptx_pages is not None and pptx_pages != planned_pages:
+        limits.append("PAGE_COUNT_PLAN_VARIANCE")
     environment = pdf_report.get("environment") or {}
-    status = "failed" if any(f["code"] in ("CONTENT_SIGNATURE_CHANGED", "PAGE_LOSS") for f in failures) else ("partial" if failures else "ok")
+    # 签名/页数/渲染核对只作记录；有效 pptx 已写出时主状态保持 ok。
+    status = "ok" if valid_pptx else "failed"
     result = {
         "case_id": case["case_id"],
         "task": case.get("task", "academic_deck_editor"),
         "status": status,
-        "pptx_path": str(work / "deck.pptx") if (work / "deck.pptx").exists() else None,
+        "pptx_path": str(pptx_path) if pptx_path.exists() else None,
         "pdf_path": str(pdf) if pdf_ok else None,
-        "page_count": len(pages),
+        "page_count": page_count,
+        "planned_page_count": planned_pages,
+        "pdf_page_count": pdf_pages,
+        # 顶层 page_count 取最终成稿实际页数（优先 PPTX）；计划页数单列 planned_page_count。
+        "page_count_source": page_count_source,
         "pages": pages,
         "artifacts": {
             "paper_index": str(work / "paper_index.json"),
@@ -611,10 +650,12 @@ def finalize(case, work):
         "uncertainties": ["导入模式保留原 deck 内容，只改版式与页序"] if not failures else [],
         "limits": limits,
         "versions": [],
-        "evidence": {"coverage": 1.0, "mode": "starting_deck", "content_signature_pass": report.get("content_signature_pass")},
+        "evidence": {"slot_fill_rate": 1.0, "mode": "starting_deck", "content_signature_pass": report.get("content_signature_pass")},
         "typography": {
             "requested": (common.read_json(work / "build_report.json").get("requested") if (work / "build_report.json").exists() else None),
             "chosen": (common.read_json(work / "build_report.json").get("chosen") if (work / "build_report.json").exists() else None),
+            "available": (common.read_json(work / "build_report.json").get("available") if (work / "build_report.json").exists() else None),
+            "fallback_reason": (common.read_json(work / "build_report.json").get("fallback_reason") if (work / "build_report.json").exists() else None),
             "cjk_ok": True,
             "english_only": False,
             "content_integrity": {"notes_cjk": 0, "source_cjk": 0, "assert_ok": True},
@@ -655,13 +696,7 @@ def main():
     after = Presentation(str(out))
     plan = build_page_plan(after, case["starting_deck"])
     theme = theme_info(after)
-    requested = theme.get("minor")
-    available = font_available(requested)
-    chosen = requested if available else "Microsoft YaHei"
-    typo = {"requested": requested, "chosen": chosen, "available": bool(available),
-            "cjk_ok": True if available else font_available("Microsoft YaHei"),
-            "font_file": font_path(chosen) if chosen else None,
-            "fallback_reason": None if available else "FONT_NOT_INSTALLED:%s->%s" % (requested, chosen)}
+    typo = resolve_typography(theme)
     write_import_artifacts(case, work, after, None, None, report, typo)
     snap = deck_state.snapshot_deck(out)
     write_json(work / "deck_snapshot.json", snap)

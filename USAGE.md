@@ -51,8 +51,18 @@ python scripts/insert_chart.py --work work --page 3 --anchor fig:1 --unit "%"
 
 见 references/edit-ops.md，字段与拒绝码都在那里。
 
+## result.json 页数字段
+
+顶层 `page_count` 取最终成稿实际页数：有最终 PPTX 时为实际幻灯片数，仅 PDF 时为 PDF 页数，无有效输出为 0；`page_count_source` 取 `"pptx" | "pdf" | "none"`。`planned_page_count` 单列计划页数（可与最终成稿不同），`pdf_page_count` 单列最终 PDF 实际页数（未导出为 `null`）。计划与最终成稿不一致记 `PAGE_COUNT_PLAN_VARIANCE`，最终成稿与 PDF 不一致记 `PAGE_COUNT_MISMATCH`，均只进 failures/limits，不降级主状态；`contract_guard.py` 校验 `page_count==len(pages)`、来源枚举与真实产物一致，并要求 `pptx` 来源时 `page_count` 等于 PPTX 实际页数。
+
+## 结果证据字段
+
+`result.json` 另含：`history_audit`（每版 snapshot/pptx_backup/ops/target_pages 与页哈希链、回退匹配）、`page_diffs`（`diff_v*_v*.json` 的变化页与 sha256）、`edit_trace`（指令→页→形状映射与形状级隔离）、`chart_audit`（图表四件套与 `chart_check.json`）、`page_gold`（页级金标准逐项检查）、`export`（字体清单/替换、图片对象、文字越界坐标与四查布尔值）。这些字段只作证据记录，不改变正常用例 `status=ok`。
+
+`scripts/baseline_compare.py --case case.json --work work` 在 starting_deck 用例上生成手工编辑基线对照：`manual_baseline.pptx`、`manual_baseline_raw.json`（前后逐页文本与哈希）、`gain_report.json`（版本层数、edit_log、隔离、回退、金标准、导出检查对比）。
+
 ## 环境
 
 - Python 3.10+，需要 python-pptx、pymupdf、Pillow；PDF 导出优先 PowerPoint COM（Windows），其次 LibreOffice（soffice）。
-- 无渲染器时 `--skip-pdf` 仍能出 pptx，result.json 的 status 为 partial，limits 记 NO_RENDERER。
+- 无渲染器时 `--skip-pdf` 仍能出 pptx，result.json 的 status 保持 ok，limits 记 `NO_RENDERER`，`pdf_path=null`，不伪造 PDF。
 - 字体建议在模板里显式指定（如 Microsoft YaHei），导出核对会逐个比对字体名。

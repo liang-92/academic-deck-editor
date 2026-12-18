@@ -1,37 +1,125 @@
 {
-  "case_id": "evidence_v0.7.2",
+  "case_id": "evidence_v0.7.7",
   "main_case_12p": {
     "status": "ok",
     "page_count": 12,
     "planned_page_count": 12,
     "pdf_page_count": 12,
+    "page_count_source": "pptx",
     "version": 2,
-    "edits_requested": 3,
-    "edits_applied": 3,
-    "edits_rejected": 0,
     "export_ok": true,
-    "guard": true,
+    "guard": null,
     "preview_ok": true
   },
+  "main_case_12p_edit": null,
+  "main_case_12p_audit": {
+    "history_audit": {
+      "chain_ok": true,
+      "backups_present_and_digest_ok": true,
+      "all_master_unchanged": true,
+      "versions": 2
+    },
+    "page_diffs": [
+      {
+        "from": 1,
+        "to": 2,
+        "pages_from": 12,
+        "pages_to": 12,
+        "pages_changed": [
+          1,
+          2,
+          3
+        ],
+        "details_count": 3,
+        "diff_sha256": "f5729eabc92295dac645f6a45bb5cf7ed0164bef6303d4935acf79907d0b7296",
+        "pass": true
+      }
+    ],
+    "edit_trace": {
+      "present": true,
+      "ok": true,
+      "checked": 1,
+      "shape_isolation_ok": true,
+      "failures": []
+    },
+    "page_gold": {
+      "enabled": true,
+      "ok": null,
+      "pass_rate": 1.0,
+      "checked": 38
+    },
+    "chart_audit": {
+      "count": 0,
+      "all_four_checks_pass": true,
+      "four_checks": [
+        "anchor_exists",
+        "asset_exists",
+        "number_unique",
+        "unit_present",
+        "citation_ok"
+      ]
+    },
+    "export": {
+      "checks": {
+        "bounds": true,
+        "fonts": true,
+        "images": true,
+        "page_count": true
+      },
+      "method": "libreoffice",
+      "fonts_expected": [
+        "Calibri"
+      ],
+      "fonts_in_pdf": [
+        "Calibri",
+        "MicrosoftYaHei",
+        "NotoSansSC-Bold",
+        "NotoSansSC-Regular"
+      ],
+      "font_substitution": [],
+      "image_check_mode": "vector_tolerant",
+      "overflow_pages": [],
+      "bounds_violations": [],
+      "pdf_sha256": "3bd383e2c0af6d908143f7872a7f99b2f893e8a8c291829bb54681be4135add8"
+    }
+  },
   "one_page_case": {
-    "status": "partial",
+    "status": "ok",
     "page_count": 1,
     "planned_page_count": 1,
     "pdf_page_count": 1,
+    "page_count_source": "pptx",
     "version": 1,
-    "edits_requested": 1,
-    "edits_applied": 0,
-    "edits_rejected": 1,
     "export_ok": true,
     "guard": true,
     "preview_ok": true,
+    "edits_requested": 0,
+    "edits_applied": 0,
+    "edits_rejected": 0,
+    "failure_codes": [],
+    "limits": [
+      "STARTING_DECK_IMPORT_ONLY"
+    ],
+    "no_op": null
+  },
+  "one_page_attempt_edit": {
+    "status": "ok",
+    "page_count": 1,
+    "planned_page_count": 1,
+    "pdf_page_count": 1,
+    "page_count_source": "pptx",
+    "version": 1,
+    "export_ok": true,
+    "preview_ok": true,
+    "edits_requested": 1,
+    "edits_applied": 0,
+    "edits_rejected": 1,
     "no_op": true,
     "failure_codes": [
-      "INSUFFICIENT_PAGES"
+      "EDIT_OPS_REJECTED"
     ],
     "limits": [
-      "INSUFFICIENT_PAGES",
-      "NO_OP"
+      "EDIT_OPS_REJECTED"
     ]
   },
   "main_edit_log_summary": {
@@ -40,6 +128,7 @@
     "font_size_changes": 0,
     "layout_moves": 0,
     "line_spacing_changes": 0,
+    "no_edits": false,
     "non_target_moves": 0,
     "pass": true,
     "rows_with_instruction": 3,
@@ -108,38 +197,63 @@
   "failure_branches": [
     {
       "case": "TITLE_SHAPE_MISSING",
+      "command": "edit_page.py --ops ops_title_missing.json",
+      "degraded": "拒绝改写并保留原页，不新建标题占位符",
       "pass": true,
-      "degraded": "拒绝改写并保留原页，不新建标题占位符"
+      "rejected": [
+        {
+          "op": "retitle",
+          "page": 2,
+          "reason": "TITLE_SHAPE_MISSING"
+        }
+      ]
     },
     {
+      "applied": [
+        {
+          "bullets": 3,
+          "element": "正文",
+          "fallback": "TEXTBOX_INSERTED",
+          "instruction": "把第 2 页压缩到 40 字、最多 3 条",
+          "op": "compress",
+          "page": 2
+        }
+      ],
       "case": "BODY_PLACEHOLDER_EMPTY",
+      "command": "edit_page.py --ops ops_body_empty.json",
+      "degraded": "空占位符保留，另插 T_body_fallback 文本框写入压缩结果",
       "pass": true,
-      "degraded": "空占位符保留，另插 T_body_fallback 文本框写入压缩结果"
+      "rejected": []
     },
     {
+      "available": false,
       "case": "FONT_NOT_INSTALLED",
+      "chosen": "NoSuchFont-CJK",
+      "command": "starting_deck.py --case font_missing_branch.json",
+      "degraded": "保留模板声明字体，记录缺失并改用已装字体度量，不硬改模板字体",
+      "fallback_reason": "FONT_NOT_INSTALLED:NoSuchFont-CJK;keep_template_font;measure_with:Microsoft YaHei",
       "pass": true,
-      "degraded": "切换到已安装的 CJK 字体并记录 fallback_reason"
+      "requested": "NoSuchFont-CJK"
     }
   ],
   "page_count_mismatch": {
-    "status": "partial",
-    "page_count": 7,
+    "status": "ok",
+    "page_count": 6,
     "planned_page_count": 6,
     "pdf_page_count": 7,
+    "page_count_source": "pptx",
     "version": 2,
-    "edits_requested": null,
-    "edits_applied": null,
-    "edits_rejected": null,
-    "export_ok": null,
-    "guard": null,
+    "export_ok": true,
     "preview_ok": true,
     "failure_codes": [
+      "PAGE_COUNT_MISMATCH"
+    ],
+    "limits": [
       "PAGE_COUNT_MISMATCH"
     ]
   },
   "selftest": {
-    "passed": 13,
+    "passed": 16,
     "failed": 0,
     "determinism": true
   }

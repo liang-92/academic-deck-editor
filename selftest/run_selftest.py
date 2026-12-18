@@ -59,16 +59,33 @@ def run_case(fixtures, out, case_name, profile, expect_pages, use_pdf):
         result = read(result_path)
         checks["status_ok"] = result["status"] in ("ok", "partial")
         checks["pages_within_budget"] = result["page_count"] <= expect_pages if expect_pages else True
+        checks["page_count_source_pptx"] = (
+            result.get("page_count_source") == "pptx"
+            and result.get("page_count") == len(result.get("pages") or [])
+            and isinstance(result.get("planned_page_count"), int)
+            and (isinstance(result.get("pdf_page_count"), int) or result.get("pdf_page_count") is None)
+        )
         checks["all_pages_anchored"] = all(p["anchors"] for p in result["pages"]) if result["pages"] else False
         checks["version_recorded"] = result["version"] >= 2
         checks["snapshot_exists"] = snapshot_path.exists()
+        checks["history_audit_ok"] = bool((result.get("history_audit") or {}).get("chain_ok"))
+        checks["export_checks_explicit"] = (
+            True if not result.get("pdf_path")
+            else set((result.get("export") or {}).get("checks", {})) >= {"page_count", "fonts", "images", "bounds"}
+        )
+        checks["edit_trace_present"] = bool((result.get("edit_trace") or {}).get("present"))
+        checks["page_diffs_exposed"] = isinstance(result.get("page_diffs"), list)
+        checks["chart_audit_exposed"] = "all_four_checks_pass" in (result.get("chart_audit") or {})
+        checks["v2_has_snapshot_and_backup"] = any(
+            v.get("snapshot") and v.get("pptx_backup") for v in (result.get("versions") or [])
+        )
     else:
-        checks.update({"status_ok": False, "pages_within_budget": False, "all_pages_anchored": False, "version_recorded": False, "snapshot_exists": False})
+        checks.update({"status_ok": False, "pages_within_budget": False, "page_count_source_pptx": False, "all_pages_anchored": False, "version_recorded": False, "snapshot_exists": False})
     return checks, payload, err, work
 
 
 def page_count_mismatch_check(fixtures, out, source_work):
-    """计划 6 页、PDF 实际 7 页：status 必须非 ok，failures 必须点名 PAGE_COUNT_MISMATCH。"""
+    """计划 6 页、PDF 实际 7 页：主状态保持 ok，page_count 对齐 pages，PAGE_COUNT_MISMATCH 只记录。"""
     import pymupdf
 
     base = out / "page_count_mismatch"
@@ -97,16 +114,18 @@ def page_count_mismatch_check(fixtures, out, source_work):
     codes = {f.get("code") for f in result.get("failures", [])}
     checks = {
         "returncode_ok": code == 0,
-        "status_not_ok": result.get("status") != "ok",
+        "status_ok": result.get("status") == "ok",
         "mismatch_named": "PAGE_COUNT_MISMATCH" in codes,
-        "page_count_is_pdf": result.get("page_count") == 7 and result.get("pdf_page_count") == 7,
-        "planned_page_count": result.get("planned_page_count") == 6,
+        "page_count_matches_pages": result.get("page_count") == 6 and result.get("planned_page_count") == 6,
+        "pdf_page_count_actual": result.get("pdf_page_count") == 7,
+        "page_count_source_pptx": result.get("page_count_source") == "pptx",
+        "mismatch_limit": "PAGE_COUNT_MISMATCH" in (result.get("limits") or []),
     }
     return {"case": "page_count_mismatch", "checks": checks, "summary": payload, "stderr": err}
 
 
 def starting_deck_edits_check(fixtures, out):
-    """导入 deck + 3 条 edits：一键路径必须执行 edits，且 compress 在无正文占位符时补文本框。"""
+    """显式 apply_edits=true 导入 + 3 条 edits：编辑正常执行并记录 edit_log；compress 可补文本框。"""
     from pptx import Presentation
 
     base = out / "starting_deck_edits"
@@ -128,6 +147,7 @@ def starting_deck_edits_check(fixtures, out):
     case = read(fixtures / "cases" / "case_starting_deck_8p.json")
     case["case_id"] = "case_starting_deck_edits_4p"
     case["starting_deck"] = str(deck)
+    case["apply_edits"] = True
     case["deck"]["max_pages"] = 4
     case["deck"]["target_pages"] = 4
     case["deck"]["time_minutes"] = 4
@@ -151,73 +171,242 @@ def starting_deck_edits_check(fixtures, out):
         "status_ok": result.get("status") == "ok",
         "three_edits_applied": applied == 3 and not rejected,
         "version_two": result.get("version") == 2,
-        "no_import_only_limit": "STARTING_DECK_IMPORT_ONLY" not in (result.get("limits") or []),
+        "edit_log_recorded": len(result.get("edit_log", [])) >= 3 and bool((result.get("edit_log_summary") or {}).get("pass")),
         "compress_fallback": any(e.get("op") == "compress" and e.get("shape") == "T_body_fallback" for e in result.get("edit_log", [])),
         "pdf_present": bool(result.get("pdf_path")),
+        "page_count_source_pptx": result.get("page_count_source") == "pptx" and result.get("page_count") == 4,
+        "history_audit_ok": bool((result.get("history_audit") or {}).get("chain_ok")),
+        "trace_shape_isolation_ok": bool((result.get("edit_trace") or {}).get("shape_isolation_ok")),
+        "export_checks_explicit": all((result.get("export") or {}).get("checks", {}).get(k) is True for k in ("page_count", "fonts", "images", "bounds")),
     }
     return {"case": "starting_deck_edits_4p", "checks": checks, "summary": payload, "stderr": err}
 
 
 def starting_deck_12p_check(fixtures, out):
-    """12 页起始 deck + 3 条 edits：3/3 生效、version 2、export/guard/page_diff 全过。"""
+    """12 页 deck：edits 非空且未写 apply_edits 时默认执行 3/3；显式 true 兼容；空 edits 只导入且 status=ok。"""
     base = out / "starting_deck_12p"
     if base.exists():
         shutil.rmtree(base)
-    code, payload, err = call(
-        [
-            str(PIPE),
-            "--case",
-            str(fixtures / "cases" / "case_starting_deck_12p.json"),
-            "--work",
-            str(base),
-            "--profile",
-            "group_meeting",
-        ]
-    )
-    result = read(base / "result.json") if (base / "result.json").exists() else {}
+    base.mkdir(parents=True, exist_ok=True)
+    src_case = read(fixtures / "cases" / "case_starting_deck_12p.json")
+    src_case.pop("apply_edits", None)
+
+    # 回归：case 含 edits 但未写 apply_edits，必须默认执行并留痕，不得漏掉编辑任务。
+    default_case = dict(src_case)
+    assert len(default_case.get("edits") or []) == 3
+    default_path = base / "case_starting_deck_12p_default_edits.json"
+    default_path.write_text(json.dumps(default_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    work = base / "default_edits"
+    code, payload, err = call([str(PIPE), "--case", str(default_path), "--work", str(work), "--profile", "group_meeting"])
+    result = read(work / "result.json") if (work / "result.json").exists() else {}
     diff = result.get("page_diff")
     diff_report = read(diff) if diff and Path(diff).exists() else {}
-    checks = {
-        "one_click_ran": code == 0 and bool(payload.get("guard")),
-        "status_ok": result.get("status") == "ok",
-        "pages_12": result.get("page_count") == 12 and result.get("pdf_page_count") == 12,
-        "edits_3_of_3": (result.get("edit_apply") or {}).get("applied") == 3
+    default_checks = {
+        "default_returncode_ok": code == 0 and bool(payload.get("guard")),
+        "default_status_ok": result.get("status") == "ok",
+        "default_pages_12": result.get("page_count") == 12 and result.get("planned_page_count") == 12
+        and result.get("pdf_page_count") == 12
+        and result.get("page_count_source") == "pptx",
+        "default_edits_3_of_3": (result.get("edit_apply") or {}).get("applied") == 3
         and not (result.get("edit_apply") or {}).get("rejected"),
-        "version_two": result.get("version") == 2,
-        "export_ok": bool((result.get("export") or {}).get("checked")),
-        "page_diff_present": bool(diff_report) and diff_report.get("pages_from") == 12 and diff_report.get("pages_to") == 12,
+        "default_version_two": result.get("version") == 2,
+        "default_edit_log_rows": len(result.get("edit_log", [])) == 3,
+        "default_export_ok": bool(result.get("export_ok")),
+        "default_page_diff_present": bool(diff_report) and diff_report.get("pages_from") == 12 and diff_report.get("pages_to") == 12,
+        "default_page_gold_pass": bool((result.get("page_gold") or {}).get("pass")),
+        "default_page_gold_rate_1": (result.get("page_gold") or {}).get("pass_rate") == 1.0,
+        "default_history_audit_ok": bool((result.get("history_audit") or {}).get("chain_ok")),
+        "default_history_two_versions": len((result.get("history_audit") or {}).get("page_hash_chain") or []) == 2,
+        "default_trace_ok": bool((result.get("edit_trace") or {}).get("ok"))
+        and bool((result.get("edit_trace") or {}).get("shape_isolation_ok")),
+        "default_export_checks_all": all((result.get("export") or {}).get("checks", {}).get(k) is True for k in ("page_count", "fonts", "images", "bounds")),
+        "default_chart_audit_exposed": (result.get("chart_audit") or {}).get("all_four_checks_pass") is True,
     }
-    return {"case": "starting_deck_12p", "checks": checks, "summary": payload, "stderr": err}
+
+    # 兼容显式 apply_edits=true。
+    edited_case = dict(src_case)
+    edited_case["apply_edits"] = True
+    case_path = base / "case_starting_deck_12p_apply.json"
+    case_path.write_text(json.dumps(edited_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    work2 = base / "edited"
+    code2, payload2, err2 = call([str(PIPE), "--case", str(case_path), "--work", str(work2), "--profile", "group_meeting"])
+    result2 = read(work2 / "result.json") if (work2 / "result.json").exists() else {}
+    diff2 = result2.get("page_diff")
+    diff_report2 = read(diff2) if diff2 and Path(diff2).exists() else {}
+    edit_checks = {
+        "edit_returncode_ok": code2 == 0 and bool(payload2.get("guard")),
+        "edit_status_ok": result2.get("status") == "ok",
+        "edit_pages_12": result2.get("page_count") == 12 and result2.get("planned_page_count") == 12
+        and result2.get("pdf_page_count") == 12
+        and result2.get("page_count_source") == "pptx",
+        "edits_3_of_3": (result2.get("edit_apply") or {}).get("applied") == 3
+        and not (result2.get("edit_apply") or {}).get("rejected"),
+        "edit_version_two": result2.get("version") == 2,
+        "edit_log_rows": len(result2.get("edit_log", [])) == 3,
+        "export_ok": bool(result2.get("export_ok")),
+        "page_diff_present": bool(diff_report2) and diff_report2.get("pages_from") == 12 and diff_report2.get("pages_to") == 12,
+    }
+
+    # edits 为空列表：正常导入，不报错、不降级。
+    empty_case = dict(src_case)
+    empty_case["edits"] = []
+    empty_path = base / "case_starting_deck_12p_empty_edits.json"
+    empty_path.write_text(json.dumps(empty_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    empty_work = base / "empty_edits"
+    code3, payload3, err3 = call([str(PIPE), "--case", str(empty_path), "--work", str(empty_work), "--profile", "group_meeting"])
+    result3 = read(empty_work / "result.json") if (empty_work / "result.json").exists() else {}
+    empty_checks = {
+        "empty_returncode_ok": code3 == 0 and bool(payload3.get("guard")),
+        "empty_status_ok": result3.get("status") == "ok",
+        "empty_pages_12": result3.get("page_count") == 12 and result3.get("planned_page_count") == 12
+        and result3.get("page_count_source") == "pptx",
+        "empty_no_edits": (result3.get("edit_apply") or {}).get("applied") == 0 and result3.get("version") == 1,
+        "empty_limit_named": "STARTING_DECK_IMPORT_ONLY" in (result3.get("limits") or []),
+        "empty_content_pass": bool((result3.get("import") or {}).get("content_signature_pass")),
+    }
+    checks = {**default_checks, **edit_checks, **empty_checks}
+    return {"case": "starting_deck_12p", "checks": checks, "summary": payload, "edit_summary": payload2, "empty_summary": payload3, "stderr": err + err2 + err3}
 
 
 def starting_deck_1p_check(fixtures, out):
-    """1 页起始 deck：编辑必须 no-op，状态非 ok，失败码点名 INSUFFICIENT_PAGES。"""
+    """1 页 deck：空 edits 正常导入 status=ok；未写 apply_edits 的越界编辑默认执行并只记 EDIT_OPS_REJECTED，不降级。"""
     base = out / "starting_deck_1p"
     if base.exists():
         shutil.rmtree(base)
-    code, payload, err = call(
-        [
-            str(PIPE),
-            "--case",
-            str(fixtures / "cases" / "case_starting_deck_1p.json"),
-            "--work",
-            str(base),
-            "--profile",
-            "group_meeting",
-        ]
-    )
-    result = read(base / "result.json") if (base / "result.json").exists() else {}
-    codes = {f.get("code") for f in result.get("failures", [])}
-    checks = {
-        "returncode_ok": code == 0,
-        "status_not_ok": result.get("status") == "partial",
-        "pages_1": result.get("page_count") == 1,
-        "edits_no_op": (result.get("edit_apply") or {}).get("applied") == 0
-        and (result.get("edit_apply") or {}).get("no_op") is True,
-        "insufficient_named": "INSUFFICIENT_PAGES" in codes,
-        "no_op_limit": "NO_OP" in (result.get("limits") or []),
+    base.mkdir(parents=True, exist_ok=True)
+    src_case = read(fixtures / "cases" / "case_starting_deck_1p.json")
+
+    empty_case = dict(src_case)
+    empty_case["edits"] = []
+    empty_case.pop("apply_edits", None)
+    empty_path = base / "case_starting_deck_1p_empty.json"
+    empty_path.write_text(json.dumps(empty_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    import_only = base / "import_only"
+    code, payload, err = call([str(PIPE), "--case", str(empty_path), "--work", str(import_only), "--profile", "group_meeting"])
+    result = read(import_only / "result.json") if (import_only / "result.json").exists() else {}
+    import_checks = {
+        "import_returncode_ok": code == 0,
+        "import_status_ok": result.get("status") == "ok",
+        "import_pages_1": result.get("page_count") == 1 and result.get("planned_page_count") == 1
+        and result.get("page_count_source") == "pptx",
+        "import_no_edits": result.get("version") == 1 and (result.get("edit_apply") or {}).get("applied") == 0,
+        "import_limit_named": "STARTING_DECK_IMPORT_ONLY" in (result.get("limits") or []),
     }
-    return {"case": "starting_deck_1p", "checks": checks, "summary": payload, "stderr": err}
+
+    # 默认执行：不写 apply_edits，edits 中的越界指令仍触发编辑并记录拒绝，但主状态保持 ok。
+    edited_case = dict(src_case)
+    edited_case.pop("apply_edits", None)
+    edited_case["edits"] = [{"op": "retitle", "page": 2, "text": "不存在的第二页"}]
+    case_path = base / "case_starting_deck_1p_default_edits.json"
+    case_path.write_text(json.dumps(edited_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    work = base / "attempt_edit"
+    code2, payload2, err2 = call([str(PIPE), "--case", str(case_path), "--work", str(work), "--profile", "group_meeting"])
+    result2 = read(work / "result.json") if (work / "result.json").exists() else {}
+    codes = {f.get("code") for f in result2.get("failures", [])}
+    edit_checks = {
+        "edit_returncode_ok": code2 == 0,
+        "edit_status_ok_not_partial": result2.get("status") == "ok",
+        "edit_pages_1": result2.get("page_count") == 1 and result2.get("planned_page_count") == 1
+        and result2.get("page_count_source") == "pptx",
+        "edit_rejected_recorded": (result2.get("edit_apply") or {}).get("requested") == 1
+        and (result2.get("edit_apply") or {}).get("applied") == 0
+        and len((result2.get("edit_apply") or {}).get("rejected") or []) == 1
+        and (result2.get("edit_apply") or {}).get("no_op") is True,
+        "edit_rejected_named": "EDIT_OPS_REJECTED" in codes and "EDIT_OPS_REJECTED" in (result2.get("limits") or []),
+    }
+    checks = {**import_checks, **edit_checks}
+    return {"case": "starting_deck_1p", "checks": checks, "summary": payload, "edit_summary": payload2, "stderr": err + err2}
+
+
+def manual_baseline_check(fixtures, out, case_path, work):
+    """手工编辑基线对照：朴素改文本 vs Skill 快照/隔离/金标准/导出证据。"""
+    base = out / "manual_baseline"
+    if base.exists():
+        shutil.rmtree(base)
+    code, payload, err = call([
+        str(ROOT / "scripts" / "baseline_compare.py"),
+        "--case", str(case_path),
+        "--work", str(work),
+        "--baseline", str(base),
+    ])
+    gain_path = base / "gain_report.json"
+    gain = read(gain_path) if gain_path.exists() else {}
+    before, after = gain.get("before") or {}, gain.get("after") or {}
+    checks = {
+        "baseline_returncode_ok": code == 0,
+        "gain_report_written": gain_path.exists(),
+        "manual_baseline_pptx": (base / "manual_baseline.pptx").exists(),
+        "baseline_raw_written": (base / "manual_baseline_raw.json").exists(),
+        "baseline_has_no_versions": before.get("版本快照层数") == 0 and before.get("edit_log行数") == 0,
+        "baseline_no_isolation": before.get("形状级隔离通过") is False,
+        "baseline_manual_applied": (before.get("手工编辑生效数") or 0) >= 3,
+        "skill_has_versions": (after.get("版本快照层数") or 0) >= 2,
+        "skill_has_edit_log": (after.get("edit_log行数") or 0) == 3,
+        "skill_isolation_true": after.get("形状级隔离通过") is True,
+        "skill_gold_rate_1": after.get("页级金标准通过率") == 1.0,
+        "skill_export_all": (after.get("导出检查通过率") == 1.0),
+        "mode_named": gain.get("mode") == "starting_deck_manual_edit_baseline",
+    }
+    return {"case": "manual_baseline_compare", "checks": checks, "summary": {"before": before, "after": after}, "stderr": err}
+
+
+def chart_four_checks_case(fixtures, out):
+    """图表四件套：缺单位拒绝 UNIT_MISSING；显式单位插入成功并四项检查全真。"""
+    base = out / "chart_four_checks"
+    if base.exists():
+        shutil.rmtree(base)
+    case_path = fixtures / "cases" / "case_exp_12p.json"
+    code, payload, err = call([str(PIPE), "--case", str(case_path), "--work", str(base), "--profile", "group_meeting", "--skip-pdf"])
+    ops_missing = base / "ops_missing_unit.json"
+    ops_missing.write_text(json.dumps([{"op": "insert_chart", "page": 2, "anchor": "fig:1", "unit": ""}], ensure_ascii=False), encoding="utf-8")
+    rc1, miss, err1 = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(base), "--ops", str(ops_missing)])
+    ops_ok = base / "ops_ok.json"
+    ops_ok.write_text(json.dumps([{"op": "insert_chart", "page": 2, "anchor": "fig:3", "unit": "%"}], ensure_ascii=False), encoding="utf-8")
+    rc2, okp, err2 = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(base), "--ops", str(ops_ok)])
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(case_path), "--work", str(base)])
+    result = read(base / "result.json") if (base / "result.json").exists() else {}
+    chart_log = read(base / "chart_check.json") if (base / "chart_check.json").exists() else []
+    entry = chart_log[0] if chart_log else {}
+    checks_map = entry.get("checks") or {}
+    checks = {
+        "pipeline_ok": code == 0,
+        "missing_unit_rejected": bool(miss.get("rejected")) and miss["rejected"][0].get("reason") == "UNIT_MISSING",
+        "ok_insert_applied": bool(okp.get("applied")) and not okp.get("rejected"),
+        "chart_log_written": len(chart_log) == 1,
+        "four_checks_all_true": all(checks_map.get(k) is True for k in ("anchor_exists", "asset_exists", "number_unique", "unit_present", "citation_ok")),
+        "chart_audit_all_four": bool((result.get("chart_audit") or {}).get("all_four_checks_pass")),
+        "chart_audit_count_one": (result.get("chart_audit") or {}).get("count") == 1,
+        "caption_has_unit_and_source": "单位：%" in (entry.get("caption") or "") and "页" in (entry.get("caption") or ""),
+    }
+    return {"case": "chart_four_checks", "checks": checks, "summary": {"miss": miss, "ok": okp}, "stderr": err + err1 + err2}
+
+
+def page_gold_negative_check(fixtures, out, work):
+    """页级金标准失败分支：故意写错期望时报告必须判失败并给出逐项失败。"""
+    tmp = out / "page_gold_negative"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    (tmp / "snapshots").mkdir(parents=True)
+    for rel in ("deck_snapshot.json", "page_plan.json", "snapshots/state_v1.json"):
+        src = work / rel
+        if src.exists():
+            shutil.copyfile(src, tmp / rel)
+    case = read(fixtures / "cases" / "case_starting_deck_12p.json")
+    case["page_gold"]["pages"][1]["title_contains"] = ["不存在的标题"]
+    case["page_gold"]["pages"][2]["max_chars"] = 5
+    case_path = tmp / "case_bad_gold.json"
+    case_path.write_text(json.dumps(case, ensure_ascii=False, indent=2), encoding="utf-8")
+    code, payload, err = call([str(ROOT / "scripts" / "page_gold_check.py"), "--case", str(case_path), "--work", str(tmp)])
+    report = read(tmp / "page_gold_report.json") if (tmp / "page_gold_report.json").exists() else {}
+    fails = report.get("failures") or []
+    checks = {
+        "negative_returncode_nonzero": code == 1,
+        "negative_pass_false": report.get("pass") is False,
+        "negative_failures_named": any(f.get("page") == 2 and f.get("check") == "title_contains" for f in fails)
+        and any(f.get("page") == 3 and f.get("check") == "max_chars" for f in fails),
+        "negative_pass_rate_lt_1": (report.get("pass_rate") or 1) < 1.0,
+    }
+    return {"case": "page_gold_negative", "checks": checks, "summary": payload, "stderr": err}
 
 
 def ensure_fixtures(fixtures):
@@ -277,11 +466,20 @@ def main():
     v1 = read(first / "snapshots" / "state_v1.json")
     code, payload, err = call([str(DIFF), "--work", str(first), "--revert", "1"])
     reverted = read(first / "deck_snapshot.json")
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / cases[0][0]), "--work", str(first)])
+    reverted_result = read(first / "result.json") if (first / "result.json").exists() else {}
+    rev_audit = reverted_result.get("history_audit") or {}
+    rev_rows = rev_audit.get("reverts_recorded") or []
     checks = {
         "revert_ok": bool(payload.get("ok")),
         "snapshot_identical": reverted["sha256"] == v1["sha256"],
         "page_count_same": reverted["page_count"] == v1["page_count"],
         "master_unchanged": reverted["master_sha256"] == v1["master_sha256"],
+        "revert_recorded_new_version": bool(rev_rows) and rev_rows[-1].get("matches_version") == 1
+        and rev_rows[-1].get("revert_snapshot_matches_target") is True,
+        "history_chain_after_revert_ok": bool(rev_audit.get("chain_ok")),
+        "page_source_after_revert_pptx": reverted_result.get("page_count_source") == "pptx"
+        and rev_audit.get("versions_count", 0) >= 3,
     }
     results.append({"case": "revert_to_v1", "checks": checks, "summary": payload, "stderr": err})
 
@@ -295,13 +493,22 @@ def main():
         "status_failed": result.get("status") == "failed",
         "failure_code_present": bool(result.get("failures")),
         "guard_ok": bool(payload.get("guard")),
-        "pages_zero": result.get("page_count") == 0,
+        "pages_zero": result.get("page_count") == 0
+        and result.get("planned_page_count") == 0
+        and result.get("pdf_page_count") is None
+        and result.get("page_count_source") == "none",
     }
     results.append({"case": "edge_encrypted_pdf", "checks": checks, "summary": payload, "stderr": err})
 
     results.append(starting_deck_edits_check(fixtures, out))
     results.append(starting_deck_12p_check(fixtures, out))
     results.append(starting_deck_1p_check(fixtures, out))
+    default_base = out / "starting_deck_12p"
+    default_case = default_base / "case_starting_deck_12p_default_edits.json"
+    default_work = default_base / "default_edits"
+    results.append(page_gold_negative_check(fixtures, out, default_work))
+    results.append(manual_baseline_check(fixtures, out, default_case, default_work))
+    results.append(chart_four_checks_case(fixtures, out))
 
     # 确定性：同一 case 再跑一次，结构快照哈希必须一致
     checks, payload, err, again = run_case(fixtures, out, cases[0][0], cases[0][1], 8, False)
@@ -325,7 +532,7 @@ def main():
         json.dumps(
             [
                 {"op": "retitle", "page": 3, "text": "2 材料与制备方法"},
-                {"op": "expand", "page": 2, "max_bullets": 5},
+                {"op": "expand", "page": 2, "max_bullets": 5, "add_bullets": ["降解率按公式计算"]},
                 {"op": "set_notes", "page": 1, "transition": "开场说明汇报范围", "emphasis": "只讲有数据支撑的部分", "backup": "细节见论文正文"},
             ],
             ensure_ascii=False,
@@ -343,6 +550,17 @@ def main():
         iso_checks["isolation_p%d" % target] = bool(iso_payload.get("ok"))
     code, trace_payload, err = call([str(ROOT / "scripts" / "trace_check.py"), "--work", str(iso_work)])
     iso_checks["trace_ok"] = bool(trace_payload.get("ok"))
+    iso_checks["trace_shape_isolation_ok"] = bool(trace_payload.get("shape_isolation_ok"))
+    trace_report = read(iso_work / "trace_report.json") if (iso_work / "trace_report.json").exists() else {}
+    rows = trace_report.get("rows") or []
+    iso_checks["shape_isolation_rows_have_shapes"] = len(rows) >= 3 and all(
+        isinstance(r.get("shape_isolation"), dict) and r.get("shape_isolation_ok") is True for r in rows
+    )
+    iso_checks["retitle_only_title_changed"] = any(
+        details.get("unexpected_shapes") == [] and any("T_title" in n or "Title" in n for n in details.get("changed_shapes", []))
+        for r in rows for details in (r.get("shape_isolation") or {}).values()
+        if "retitle" in (details.get("ops") or [])
+    )
     results.append({"case": "isolation_and_trace", "checks": iso_checks, "summary": {"edit": edit_payload, "trace": trace_payload}, "stderr": err})
 
     # 自然语言 → 9 种结构化指令：全覆盖解析 + 低置信度拒绝 + 端到端可回溯

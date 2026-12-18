@@ -191,6 +191,124 @@ def crop_asset(page, rect, assets_dir, name, dpi):
     return path
 
 
+
+def _dedup_vals(vals, tol=1.5):
+    out = []
+    for v in sorted(vals):
+        if not out or abs(v - out[-1]) > tol:
+            out.append(v)
+    return out
+
+
+def extract_table_grid(page, lines, caption_line, base):
+    """从表格绘制网格或行聚类恢复表格单元格，返回 grid_rows/columns/rows/grid_bbox。"""
+    cap = pymupdf.Rect(caption_line["bbox"])
+    drawings = page.get_drawings()
+    band = []
+    for d in drawings:
+        r = d.get("rect")
+        if r is None:
+            continue
+        r = pymupdf.Rect(r)
+        if r.is_empty and r.width < 0.5 and r.height < 0.5:
+            continue
+        if r.y0 < cap.y1 - 12 or r.y0 > cap.y1 + 300:
+            continue
+        if r.y1 > page.rect.y1 - 10:
+            continue
+        if max(r.width, r.height) < 6:
+            continue
+        band.append(r)
+    grid_bbox = None
+    row_ys, col_xs = [], []
+    if band:
+        u = pymupdf.Rect(band[0])
+        for r in band[1:]:
+            u |= r
+        if u.width >= 40 and u.height >= 12:
+            grid_bbox = u
+            for r in band:
+                if r.width <= 1.5 and r.height >= 8:
+                    col_xs.append((r.x0 + r.x1) / 2)
+                if r.height <= 1.5 and r.width >= 8:
+                    row_ys.append((r.y0 + r.y1) / 2)
+            col_xs = _dedup_vals(col_xs, 2.0)
+            row_ys = _dedup_vals(row_ys, 2.0)
+
+    grid_rows = []
+    if grid_bbox is not None and len(col_xs) >= 2 and len(row_ys) >= 2:
+        nrow, ncol = len(row_ys) - 1, len(col_xs) - 1
+        cells = [[[] for _ in range(ncol)] for _ in range(nrow)]
+        for l in lines:
+            r = pymupdf.Rect(l["bbox"])
+            cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            if not (grid_bbox.x0 - 2 <= cx <= grid_bbox.x1 + 2 and grid_bbox.y0 - 2 <= cy <= grid_bbox.y1 + 2):
+                continue
+            ci = next((i for i in range(ncol) if col_xs[i] - 1 <= cx <= col_xs[i + 1] + 1), None)
+            ri = next((i for i in range(nrow) if row_ys[i] - 1 <= cy <= row_ys[i + 1] + 1), None)
+            if ci is None or ri is None:
+                continue
+            cells[ri][ci].append((round(r.y0, 1), round(r.x0, 1), l["text"]))
+        for row in cells:
+            vals = []
+            for cell in row:
+                text = ""
+                for _, _, t in sorted(cell):
+                    text = smart_append(text, t)
+                vals.append(norm_space(text))
+            if any(vals):
+                grid_rows.append(vals)
+
+    if len(grid_rows) < 2:
+        # 无网格线或网格恢复失败：按表格下方的等宽正文行聚类成行（支持短表/不齐列/管道表）
+        cand = []
+        for l in lines:
+            r = pymupdf.Rect(l["bbox"])
+            if r.y0 < cap.y1 - 2 or r.y0 > cap.y1 + 260:
+                continue
+            if CAP_FIG_RE.match(l["text"]) or CAP_TAB_RE.match(l["text"]):
+                continue
+            if is_heading(l, base):
+                continue
+            if "|" in l["text"] and l["text"].count("|") >= 1:
+                parts = [norm_space(x) for x in l["text"].strip().strip("|").split("|")]
+                if any(parts):
+                    cand.append({"y": r.y0, "x": r.x0, "pipe": parts})
+                continue
+            cand.append({"y": r.y0, "x": r.x0, "text": l["text"]})
+        if cand:
+            cand.sort(key=lambda x: (x["y"], x["x"]))
+            groups = []
+            for item in cand:
+                if groups and abs(item["y"] - groups[-1][0]["y"]) <= 3.0:
+                    groups[-1].append(item)
+                else:
+                    groups.append([item])
+            for grp in groups:
+                grp.sort(key=lambda x: x["x"])
+                if all("pipe" in x for x in grp):
+                    rows_part = []
+                    for x in grp:
+                        rows_part.extend(x["pipe"])
+                    grid_rows.append(rows_part)
+                else:
+                    grid_rows.append([norm_space(x.get("text", "")) for x in grp if x.get("text")])
+            # 不齐列补齐
+            if grid_rows:
+                maxc = max(len(r) for r in grid_rows)
+                grid_rows = [r + [""] * (maxc - len(r)) for r in grid_rows]
+            if len(grid_rows) < 2 or max((len(r) for r in grid_rows), default=0) < 2:
+                grid_rows = []
+
+    columns = grid_rows[0] if grid_rows else []
+    rows = grid_rows[1:] if len(grid_rows) > 1 else []
+    return {
+        "grid_rows": grid_rows,
+        "columns": columns,
+        "rows": rows,
+        "grid_bbox": [round(v, 1) for v in grid_bbox] if grid_bbox is not None else None,
+    }
+
 def collect_page(page, base):
     lines = line_objects(page)
     figures, tables, equations = [], [], []
@@ -319,11 +437,29 @@ def main():
         if pno == 1:
             consumed = set(consumed) | front_idx
 
+        # 表格单元格：从绘制网格或行聚类恢复，并从正文中排除，避免污染章节/截断区域
+        table_grids = []
+        table_boxes = []
+        for item in tabs:
+            grid = extract_table_grid(page, lines, item["line"], base)
+            table_grids.append(grid)
+            if grid.get("grid_bbox"):
+                table_boxes.append(pymupdf.Rect(grid["grid_bbox"]))
+
+        def in_table_box(l):
+            r = pymupdf.Rect(l["bbox"])
+            cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            for bx in table_boxes:
+                if bx.x0 - 2 <= cx <= bx.x1 + 2 and bx.y0 - 2 <= cy <= bx.y1 + 2:
+                    return True
+            return False
+
         # 正文行：排除图注、表注、图内标签与表格单元格（字号明显偏小）
         body = [
             l
             for l in lines
             if l["size"] >= base * 0.88 and not CAP_FIG_RE.match(l["text"]) and not CAP_TAB_RE.match(l["text"])
+            and not in_table_box(l)
         ]
 
         for item in figs:
@@ -373,33 +509,46 @@ def main():
                 }
             )
 
-        for item in tabs:
+        for ti, item in enumerate(tabs):
             counters["tab"] += 1
             aid = "tab:%s" % item["number"].replace(".", "-")
             line = item["line"]
-            body_below = [l for l in body if l["bbox"][1] > line["bbox"][3] + 2]
-            bottom = min(page.rect.y1 - 30, line["bbox"][3] + 210)
-            if body_below:
-                bottom = min(bottom, body_below[0]["bbox"][1] - 2)
-            clip = pymupdf.Rect(page.rect.x0 + 30, line["bbox"][3], page.rect.x1 - 30, bottom)
-            region_text = norm_space(page.get_text("text", clip=clip))
-            # 表格上下文：优先取表前引出该表的段落，其次表后段落
+            grid = table_grids[ti]
+            grid_box = pymupdf.Rect(grid["grid_bbox"]) if grid.get("grid_bbox") else None
+            table_bottom = grid_box.y1 if grid_box is not None else line["bbox"][3]
+            body_below = [l for l in body if l["bbox"][1] > table_bottom + 2]
             context = ""
             above = [l for l in body if l["bbox"][3] <= line["bbox"][1] - 2]
             if above:
                 context = join_parts(above[-4:])[:600]
             elif body_below:
                 context = join_parts(body_below[:4])[:600]
+            if grid["grid_rows"]:
+                region_text = "\n".join(" | ".join(r) for r in grid["grid_rows"])
+                kind = "grid" if grid_box is not None else "text_rows"
+                bbox = grid["grid_bbox"] or [round(v, 1) for v in line["bbox"]]
+            else:
+                bottom = min(page.rect.y1 - 30, table_bottom + 210)
+                if body_below:
+                    bottom = min(bottom, body_below[0]["bbox"][1] - 2)
+                clip = pymupdf.Rect(page.rect.x0 + 30, line["bbox"][3], page.rect.x1 - 30, bottom)
+                region_text = norm_space(page.get_text("text", clip=clip))
+                kind = "text_region"
+                bbox = [round(v, 1) for v in line["bbox"]]
             index["tables"].append(
                 {
                     "id": aid,
                     "number": item["number"],
                     "caption": item["caption"],
                     "page": pno,
-                    "bbox": [round(v, 1) for v in line["bbox"]],
+                    "bbox": bbox,
+                    "grid_bbox": grid["grid_bbox"],
+                    "columns": grid["columns"],
+                    "rows": grid["rows"],
+                    "grid_rows": grid["grid_rows"],
                     "text": region_text[:1200],
                     "context": context,
-                    "kind": "text_region",
+                    "kind": kind,
                 }
             )
             if section is not None:

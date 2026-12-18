@@ -1,53 +1,49 @@
-# B v0.7.2 实测输出（包根执行）
+# B v0.7.7 实测输出（干净副本执行，2026-12-18）
 
 ## 1. 生成纯代码夹具
 
 ```text
+$ python selftest/make_fixtures.py --out <fixtures_dir>
+{"out": "<fixtures_dir>", "cases": ["case_exp_12p.json", "case_exp_8p.json", "case_review_10p.json", "case_theory_14p.json", "edge_no_body_placeholder.json", "edge_missing_font.json", "edge_page_limit_4.json", "edge_encrypted_pdf.json", "case_starting_deck_8p.json", "case_starting_deck_12p.json", "case_starting_deck_1p.json"]}
+```
+
+## 2. 完整自测
+
+```text
+$ python selftest/run_selftest.py --fixtures <fixtures_dir> --out <selftest_out>
+{"passed": 16, "failed": 0, "determinism": true}
+# 命令：cp -a work/B /tmp/pkgB2 && cd /tmp/pkgB2 && python3 selftest/run_selftest.py --fixtures /tmp/selftestB3_fix --out /tmp/selftestB2_out
+# 退出码：0
+```
+
+覆盖：五类场景主用例、页数上限、加密材料、1p 空 edits 导入与越界编辑不降级、12p 显式/默认 `apply_edits`、空 edits 只导入、真实回退（快照匹配/版本链）、页数偏差（6/6/7 → `status=ok` + `PAGE_COUNT_MISMATCH`，source=pptx）、隔离与 trace 形状级检查、NL 指令、图表四件套（无单位拒 `UNIT_MISSING`、显式 `%` 插入成功且四项检查全真）、页级金标准正反例、手工编辑基线对照。
+
+## 3. 主用例
+
+```text
 $ python examples/make_demo.py --out examples/_fixtures
-{"out": ".../examples/_fixtures", "template": ".../template.pptx", "decks": {"bad_deck_12p.pptx": {"path": "...", "pages": 12}, "bad_deck_1p.pptx": {"path": "...", "pages": 1}}, "case_12p": "...", "case_1p": "..."}
-```
-
-## 2. 12 页 starting_deck + 3 条 edits
-
-```text
-$ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_run/12p_v071
+$ python scripts/run_pipeline.py --case examples/case_exp.json --work <work_main>
 {"status": "ok", "pages": 12, "layout_changes": 12, "content_pass": true, "edits_requested": 3, "edits_applied": 3, "edits_rejected": 0, "export_ok": true, "guard": true, "errors": []}
+$ python scripts/contract_guard.py --case examples/case_exp.json --result <work_main>/result.json
+{"ok": true, "errors": [], "checks": ["required_fields", "enums", "page_keys", "paths", "anchors", "schema", "page_count_semantics"]}
+guard_rc=0
 ```
 
-result.json：`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diff` 的 `pages_from=12`、`pages_to=12`，变化页 1/2/3。
+result.json：`status=ok`、`version=2`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source=pptx`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`page_diffs[0].pages_changed=[1,2,3]`、`details_count=3`、`pass=true`；`edit_trace.ok=true`、`shape_isolation_ok=true`；`page_gold.pass_rate=1.0`（38 项检查）；`export.checks` 四项全 true、`pdf_sha256=3bd383e2c0af6d908143f7872a7f99b2f893e8a8c291829bb54681be4135add8`。
 
-edit_log：3 条均有指令、页、形状、改前、改后；版面对比位移 0、非目标页位移 0、字号变化 0、行距变化 0、`pass=true`。
-
-## 3. 1 页 starting_deck + 1 条 edit（no-op）
+## 4. 手工编辑基线对照
 
 ```text
-$ python scripts/run_pipeline.py --case examples/_fixtures/cases/case_starting_deck_1p.json --work examples/_run/1p_v071
-{"status": "partial", "pages": 1, "layout_changes": 1, "content_pass": true, "edits_requested": 1, "edits_applied": 0, "edits_rejected": 1, "export_ok": true, "guard": true, "errors": []}
+$ python scripts/baseline_compare.py --case examples/case_exp.json --work <work_main>
+{"版本快照层数": 2, "history版本历史": 2, "edit_log行数": 3, "形状级隔离通过": true, "真实回退能力": true, "页级金标准通过率": 1.0, "页级金标准检查项": 38, "导出检查通过率": 1.0, "导出检查明细": {"bounds": true, "fonts": true, "images": true, "page_count": true}, "页数": 12, "手工编辑生效数": null, "手工编辑拒绝数": null}
+{"gain_report": "<work_main>/baseline/gain_report.json"}
 ```
 
-result.json：`status=partial`、`page_count=1`、`edits_applied=0`、`edits_rejected=1`、`no_op=true`、`failures` 含 `INSUFFICIENT_PAGES`、`limits=["INSUFFICIENT_PAGES","NO_OP"]`。
+基线侧：版本快照 0、history 0、edit_log 0、形状级隔离 false、真实回退 false、页级金标准检查项 17；技能侧：2/2/3/true/true/38。两边导出四查均 1.0。
 
-## 4. 失败分支
+## 5. 失败分支
 
 ```text
-$ python selftest/failure_branches.py --work examples/_run/12p_v071 --out examples/_run/failure_branches_v071
-{"out": ".../failure_branches.json", "cases": 3, "pass": true}
+$ python selftest/failure_branches.py --work <work_main> --out <failure_out>
+{"out": "<failure_out>/failure_branches.json", "cases": 3, "pass": true}
 ```
-
-- `TITLE_SHAPE_MISSING`：拒绝改写并保留原页，不新建标题占位符。
-- `BODY_PLACEHOLDER_EMPTY`：保留空占位符，另插 `T_body_fallback` 文本框写入压缩结果。
-- `FONT_NOT_INSTALLED`：切换到已安装 CJK 字体并记录 `fallback_reason`。
-
-## 5. 全量自测
-
-```text
-$ python selftest/make_fixtures.py --out selftest/_fixtures
-$ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest_v071
-{"passed": 13, "failed": 0, "determinism": true}
-```
-
-干净解压后若省略 `make_fixtures.py` 直接运行 `run_selftest.py --fixtures selftest/_fixtures`，脚本会检测缺失夹具并自动生成（报告 `fixtures.generated=true`），同一命令复跑仍为 13/13；`failure_branches.py` 输出 `{"cases": 3, "pass": true}`；移除生成器模拟失败时输出 `FIXTURES_MISSING` JSON、退出码 1、无 traceback。
-
-## 6. 页数门禁
-
-计划 6 页、PDF 实际 7 页：`status=partial`、`page_count=7`、`planned_page_count=6`、`pdf_page_count=7`，`failures=[{"code":"PAGE_COUNT_MISMATCH","detail":"计划 6 页，最终 PDF 实际 7 页"}]`。

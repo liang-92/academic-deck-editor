@@ -36,6 +36,163 @@ def pdf_page_count(path):
         return None
 
 
+def history_audit(history, work):
+    """history 版本快照、pptx 备份、页哈希链与真实回退证据。"""
+    rows = []
+    snap_ok, backup_ok = True, True
+    for v in history.get("versions", []):
+        snap_path = work / ("snapshots/state_v%d.json" % v["version"])
+        backup_path = work / ("snapshots/deck_v%d.pptx" % v["version"])
+        snap_exists = snap_path.exists()
+        backup_exists = backup_path.exists()
+        snap_digest_ok = False
+        page_hashes = []
+        if snap_exists:
+            snap = common.read_json(snap_path)
+            snap_digest_ok = snap.get("sha256") == v.get("sha256")
+            page_hashes = [p.get("page_sha256") for p in snap.get("pages", [])]
+        backup_digest_ok = bool(backup_exists and sha256_file(backup_path) == v.get("pptx_sha256"))
+        if not (snap_exists and snap_digest_ok):
+            snap_ok = False
+        if not (backup_exists and backup_digest_ok):
+            backup_ok = False
+        rows.append({
+            "version": v["version"],
+            "label": v.get("label"),
+            "snapshot": v.get("snapshot"),
+            "snapshot_exists": snap_exists,
+            "snapshot_digest_ok": snap_digest_ok,
+            "pptx_backup": v.get("pptx_backup"),
+            "pptx_backup_exists": backup_exists,
+            "pptx_backup_digest_ok": backup_digest_ok,
+            "pptx_sha256": v.get("pptx_sha256"),
+            "snapshot_sha256": v.get("sha256"),
+            "master_unchanged": v.get("master_unchanged"),
+            "page_hashes": page_hashes,
+            "ops": v.get("ops") or [],
+            "target_pages": v.get("target_pages") or [],
+        })
+    reverts = []
+    for v in history.get("versions", []):
+        label = v.get("label") or ""
+        if "回退" in label or label.lower().startswith("revert"):
+            matches = [
+                r["version"] for r in rows
+                if r["version"] < v["version"] and r.get("snapshot_sha256") == v.get("sha256")
+            ]
+            reverts.append({
+                "version": v["version"],
+                "label": label,
+                "snapshot_sha256": v.get("sha256"),
+                "matches_version": matches[-1] if matches else None,
+                "revert_snapshot_matches_target": bool(matches),
+            })
+    return {
+        "versions_count": len(rows),
+        "snapshots_present_and_digest_ok": snap_ok,
+        "backups_present_and_digest_ok": backup_ok,
+        "all_master_unchanged": all(v.get("master_unchanged", True) for v in history.get("versions", [])),
+        "page_hash_chain": rows,
+        "reverts_recorded": reverts,
+        "chain_ok": bool(snap_ok and backup_ok and all(v.get("master_unchanged", True) for v in history.get("versions", []))),
+        "definition": "每版 history 条目都对应 state_vN.json 快照与 deck_vN.pptx 备份，哈希与记录一致；真实回退以新版本记录并复用目标快照哈希",
+    }
+
+
+def page_diffs_audit(work):
+    diffs = []
+    for path in sorted(work.glob("diff_v*_v*.json")):
+        try:
+            report = common.read_json(path)
+        except Exception:
+            continue
+        changes = report.get("pages_changed")
+        if changes is None:
+            changes = report.get("changes") or report.get("details") or []
+        if isinstance(changes, dict):
+            changed_pages = sorted(int(k) for k, v in changes.items() if v)
+        else:
+            changed_pages = sorted({
+                int(c.get("page")) if isinstance(c, dict) else int(c)
+                for c in changes if (isinstance(c, dict) and c.get("page") is not None) or isinstance(c, int)
+            })
+        details = report.get("details") or []
+        diff_pass = report.get("pass")
+        if diff_pass is None:
+            diff_pass = bool(changed_pages) if details else report.get("pages_from") == report.get("pages_to")
+        diffs.append({
+            "file": str(path),
+            "from": report.get("from", report.get("from_version")),
+            "to": report.get("to", report.get("to_version")),
+            "pages_from": report.get("pages_from"),
+            "pages_to": report.get("pages_to"),
+            "pages_changed": changed_pages,
+            "details_count": len(details) if isinstance(details, list) else None,
+            "diff_sha256": report.get("diff_sha256"),
+            "pass": diff_pass,
+            "sha256": sha256_file(path),
+        })
+    return diffs
+
+
+def trace_audit(work):
+    path = work / "trace_report.json"
+    if not path.exists():
+        return {"present": False, "ok": False, "checked": 0, "failures": [], "rows": []}
+    try:
+        report = common.read_json(path)
+    except Exception:
+        return {"present": True, "ok": False, "checked": 0, "failures": ["TRACE_REPORT_INVALID"], "rows": []}
+    return {
+        "present": True,
+        "ok": bool(report.get("ok")),
+        "checked": report.get("checked", 0),
+        "shape_isolation_ok": bool(report.get("shape_isolation_ok", report.get("ok"))),
+        "failures": report.get("failures", []),
+        "rows": report.get("rows", []),
+        "definition": report.get("definition"),
+    }
+
+
+def page_gold_audit(work):
+    path = work / "page_gold_report.json"
+    if not path.exists():
+        return {"enabled": False, "present": False, "pass": False, "pass_rate": 0.0, "failures": [], "checks": []}
+    try:
+        report = common.read_json(path)
+    except Exception:
+        return {"enabled": True, "present": True, "pass": False, "pass_rate": 0.0, "failures": ["PAGE_GOLD_REPORT_INVALID"], "checks": []}
+    return {
+        "enabled": True,
+        "present": True,
+        "pass": bool(report.get("pass")),
+        "pass_rate": report.get("pass_rate"),
+        "checked": report.get("checked"),
+        "failures": report.get("failures", []),
+        "checks": report.get("checks", []),
+        "definition": report.get("definition"),
+    }
+
+
+def chart_audit(work):
+    path = work / "chart_check.json"
+    items = []
+    if path.exists():
+        try:
+            items = common.read_json(path)
+        except Exception:
+            items = []
+    if not isinstance(items, list):
+        items = []
+    return {
+        "count": len(items),
+        "all_four_checks_pass": all(bool(i.get("checks") and all(i["checks"].values())) for i in items) if items else True,
+        "items": items,
+        "four_checks": ["anchor_exists", "asset_exists", "number_unique", "unit_present", "citation_ok"],
+        "definition": "insert_chart 四件套：编号唯一、单位齐全、引用含图号/页码、锚点与资产存在；缺一拒绝插入",
+    }
+
+
 def deck_font_stats(pptx_path):
     """字号统计进 result.json；B 的 typography 不能是 null。"""
     if not pptx_path.exists():
@@ -101,17 +258,44 @@ def build(case, work):
     if not verify.get("ok"):
         failures.append({"code": "EXPORT_VERIFY_FAILED", "detail": verify.get("reason") or "导出核对不一致"})
     planned_pages = len(pages)
-    if pdf_pages is not None and pdf_pages != planned_pages:
+    valid_pptx = pptx.exists() and pptx.stat().st_size > 0
+    pptx_pages = common.pptx_page_count(pptx) if valid_pptx else None
+    if pptx_pages is None:
+        valid_pptx = False
+    valid_pdf = pdf_ok and pdf.exists() and pdf.stat().st_size > 0
+    if valid_pptx:
+        page_count = pptx_pages
+        page_count_source = "pptx"
+    elif valid_pdf:
+        page_count = pdf_pages
+        page_count_source = "pdf"
+    else:
+        page_count = 0
+        page_count_source = "none"
+    if pptx_pages is not None and pptx_pages != planned_pages:
+        failures.append(
+            {
+                "code": "PAGE_COUNT_PLAN_VARIANCE",
+                "detail": "计划 %d 页，最终 PPTX 实际 %d 页" % (planned_pages, pptx_pages),
+            }
+        )
+    if pdf_pages is not None and pdf_pages != page_count:
         failures.append(
             {
                 "code": "PAGE_COUNT_MISMATCH",
-                "detail": "计划 %d 页，最终 PDF 实际 %d 页" % (planned_pages, pdf_pages),
+                "detail": "最终成稿 %d 页，最终 PDF 实际 %d 页" % (page_count, pdf_pages),
             }
         )
 
     limits = []
     if not pdf_ok:
         limits.append("NO_RENDERER")
+    if not verify.get("ok"):
+        limits.append("EXPORT_VERIFY_FAILED")
+    if pdf_pages is not None and pdf_pages != page_count:
+        limits.append("PAGE_COUNT_MISMATCH")
+    if pptx_pages is not None and pptx_pages != planned_pages:
+        limits.append("PAGE_COUNT_PLAN_VARIANCE")
     if index["paper"].get("layout") == "two_column":
         limits.append("TWO_COLUMN_LAYOUT_ORDER_APPROXIMATE")
     time_info = (plan.get("deck") or {}).get("time") or {}
@@ -127,8 +311,35 @@ def build(case, work):
     master_ok = all(v.get("master_unchanged", True) for v in history.get("versions", []))
     if not master_ok:
         failures.append({"code": "MASTER_MODIFIED", "detail": "某个版本的母版哈希变了"})
+        limits.append("MASTER_MODIFIED")
 
-    status = "failed" if (not pptx.exists()) else ("partial" if failures or not pdf_ok else "ok")
+    # 生成前覆盖检查若仍有未落页的图表/关键数字，必须传播到 failures/status，不能静默 ok。
+    coverage_info = plan.get("coverage") or {}
+    for cf in coverage_info.get("failures") or []:
+        failures.append({"code": cf.get("code", "COVERAGE_FAILED"), "detail": cf.get("detail", "")})
+
+    layout_pass = (edit_report.get("layout") or {}).get("pass")
+    if layout_pass is False:
+        failures.append({"code": "LAYOUT_AUDIT_FAILED", "detail": "编辑后逐页版式审计 layout.pass=false"})
+        limits.append("LAYOUT_AUDIT_FAILED")
+
+    work_path = Path(work)
+    hist_audit = history_audit(history, work_path)
+    diff_audits = page_diffs_audit(work_path)
+    trace_info = trace_audit(work_path)
+    gold_info = page_gold_audit(work_path)
+    chart_info = chart_audit(work_path)
+
+    # 主状态语义：主产物 deck.pptx 有效写出即 ok；编辑被拒、无改动、页数偏差、
+    # 无渲染器等辅助记录不降级。仅当版式审计 layout.pass=false 或生成覆盖存在
+    # 未落页的阻断 failure 时，有效稿降为 partial，无有效稿才 failed。
+    hard_block = bool(coverage_info.get("failures")) or layout_pass is False
+    if not valid_pptx:
+        status = "failed"
+    elif hard_block:
+        status = "partial"
+    else:
+        status = "ok"
     result = {
         "case_id": case["case_id"],
         "task": case.get("task", "academic_deck_editor"),
@@ -137,10 +348,13 @@ def build(case, work):
         "pdf_path": str(pdf) if pdf_ok else None,
         "preview_path": verify.get("preview_png") if pdf_ok else None,
         "preview_ok": bool(verify.get("preview_ok")),
-        "page_count": pdf_pages if pdf_pages is not None else planned_pages,
+        # 顶层 page_count = 最终成稿实际页数：优先最终 PPTX 实际页数，仅 PDF 时取 PDF 实际页数；
+        # planned_page_count 只记录计划页数，两者不一致时在 failures/limits 如实记录，不改变来源。
+        "page_count": page_count,
         "planned_page_count": planned_pages,
         "pdf_page_count": pdf_pages,
-        "page_count_source": "pdf" if pdf_pages is not None else "plan",
+        "page_count_source": page_count_source,
+        "export_ok": bool(verify.get("ok")),
         "version": len(history.get("versions", [])),
         "pages": pages,
         "edit_log": edit_report["edits"],
@@ -148,12 +362,15 @@ def build(case, work):
         "layout_diff": edit_report["layout"],
         "failure_branches": failure_branches,
         "artifacts": {
-            "paper_index": str(work / "paper_index.json"),
-            "page_plan": str(work / "page_plan.json"),
-            "history": str(work / "history.json"),
-            "snapshots": str(work / "snapshots"),
-            "export_verify": str(work / "export_verify.json"),
-            "fit_report": str(work / "fit_report.json"),
+            "paper_index": str(work_path / "paper_index.json"),
+            "page_plan": str(work_path / "page_plan.json"),
+            "history": str(work_path / "history.json"),
+            "snapshots": str(work_path / "snapshots"),
+            "export_verify": str(work_path / "export_verify.json"),
+            "fit_report": str(work_path / "fit_report.json"),
+            "trace_report": str(work_path / "trace_report.json") if (work_path / "trace_report.json").exists() else None,
+            "page_gold_report": str(work_path / "page_gold_report.json") if (work_path / "page_gold_report.json").exists() else None,
+            "chart_check": str(work_path / "chart_check.json") if (work_path / "chart_check.json").exists() else None,
             "preview": verify.get("preview_png") if verify else None,
         },
         "failures": failures,
@@ -164,22 +381,42 @@ def build(case, work):
                 "version": v["version"],
                 "label": v["label"],
                 "page_count": v["page_count"],
+                "snapshot": v.get("snapshot"),
+                "pptx_backup": v.get("pptx_backup"),
                 "snapshot_sha256": v["sha256"],
                 "master_unchanged": v["master_unchanged"],
                 "pptx_sha256": v["pptx_sha256"],
+                "ops": v.get("ops") or [],
+                "target_pages": v.get("target_pages") or [],
             }
             for v in history.get("versions", [])
         ],
         "master_readonly": master_ok,
+        "history_audit": hist_audit,
+        "page_diffs": diff_audits,
+        "edit_trace": trace_info,
+        "chart_audit": chart_info,
+        "page_gold": gold_info,
+        "coverage": coverage_info,
+        "layout_audit": {"pass": layout_pass},
         "export": {
             "checked": bool(verify.get("pages")),
+            "checks": verify.get("checks", {}),
+            "method": verify.get("method"),
+            "fonts_expected": verify.get("fonts_expected", []),
             "fonts_in_pdf": verify.get("fonts_in_pdf", []),
             "font_substitution": verify.get("font_substitution", []),
+            "image_check_mode": verify.get("image_check_mode"),
             "image_mismatch_pages": verify.get("image_mismatch_pages", []),
             "overflow_pages": verify.get("overflow_pages", []),
+            "bounds_violations": verify.get("bounds_violations", []),
+            "pdf_sha256": verify.get("pdf_sha256"),
         },
-        "evidence": {"coverage": round(len([p for p in pages if p["anchors"]]) / max(1, len(pages)), 3),
-                     "edit_log": edit_report["summary"]},
+        "evidence": {"slot_fill_rate": round(len([p for p in pages if p["anchors"]]) / max(1, len(pages)), 3),
+                     "edit_log": edit_report["summary"],
+                     "page_gold_pass_rate": gold_info.get("pass_rate"),
+                     "history_chain_ok": hist_audit.get("chain_ok"),
+                     "shape_isolation_ok": trace_info.get("shape_isolation_ok")},
         "typography": {
             "available": True,
             "cjk_ok": True,

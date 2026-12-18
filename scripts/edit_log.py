@@ -92,7 +92,7 @@ def _paragraph_formats(pptx_path):
 
 def _layout_diff(work, versions):
     if len(versions) < 2:
-        return {"available": False, "moves": [], "non_target_moves": [], "font_size_changes": [], "line_spacing_changes": [], "pass": False}
+        return {"available": False, "moves": [], "non_target_moves": [], "font_size_changes": [], "line_spacing_changes": [], "pass": True, "note": "NO_EDIT_VERSIONS"}
     last = versions[-1]
     prev = versions[-2]
     a = _read(work / prev.get("snapshot", ""))
@@ -122,9 +122,11 @@ def _layout_diff(work, versions):
     fmt_a = _paragraph_formats(work / "snapshots" / ("deck_v%d.pptx" % prev.get("version", 0)))
     fmt_b = _paragraph_formats(work / "snapshots" / ("deck_v%d.pptx" % last.get("version", 0)))
     spacing_changes = []
-    for key in sorted(set(fmt_a) | set(fmt_b)):
+    # 只比较前后都存在且同属目标页段落的行距；新增/删除段落属于内容压缩，
+    # 不算行距被改动（旧实现把消失段落的 None 误报成 line_spacing_changes）。
+    for key in sorted(set(fmt_a) & set(fmt_b)):
         va, vb = fmt_a.get(key), fmt_b.get(key)
-        if va != vb and (va or {}).get("line_spacing") != (vb or {}).get("line_spacing"):
+        if (va or {}).get("line_spacing") != (vb or {}).get("line_spacing"):
             spacing_changes.append({"key": key, "before": (va or {}).get("line_spacing"), "after": (vb or {}).get("line_spacing")})
     return {
         "available": True,
@@ -212,7 +214,8 @@ def build(work):
         "non_target_moves": len(layout.get("non_target_moves", [])),
         "font_size_changes": len(layout.get("font_size_changes", [])),
         "line_spacing_changes": len(layout.get("line_spacing_changes", [])),
-        "pass": bool(edit_rows and layout.get("pass")),
+        "no_edits": not bool(edit_rows),
+        "pass": bool(versions and (layout.get("pass") if edit_rows else True)),
     }
     report = {"summary": summary, "edits": edit_rows, "layout": layout}
     write_json(work / "edit_log.json", report)

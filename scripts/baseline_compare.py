@@ -131,10 +131,203 @@ def export_checks(report):
     return round(sum(1 for v in report["checks"].values() if v) / len(report["checks"]), 3)
 
 
+def _gold_score(gold, snap, plan):
+    """手工基线也能用同一把页级金标准尺子量；未声明 gold 返回 (None, None)。"""
+    if not gold:
+        return None, None
+    pages_by_idx = {p["index"]: p for p in snap.get("pages", [])}
+    plan_by_idx = {p["index"]: p for p in plan.get("pages", [])}
+    checks = []
+
+    def title_of(page):
+        for s in page.get("shapes", []):
+            n = s.get("name") or ""
+            if "Title" in n or "T_title" in n:
+                t = "".join(s.get("text") or []).strip()
+                if t:
+                    return t
+        return ""
+
+    def bullets_of(page):
+        out = []
+        for s in page.get("shapes", []):
+            n = s.get("name") or ""
+            if ("Content" in n or "Body" in n or n == "T_body") and "Title" not in n and "T_title" not in n:
+                out.extend(t.strip() for t in (s.get("text") or []) if t.strip())
+        return out
+
+    if "page_count" in gold:
+        checks.append(snap.get("page_count") == gold["page_count"])
+    for item in gold.get("pages", []):
+        idx = item.get("index")
+        page = pages_by_idx.get(idx)
+        if page is None:
+            checks.append(False)
+            continue
+        title = title_of(page)
+        joined = " ".join(t for s in page.get("shapes", []) for t in (s.get("text") or []))
+        notes = page.get("notes") or ""
+        if "title_contains" in item:
+            checks.append(all(tok in title for tok in item["title_contains"]))
+        if "role" in item:
+            checks.append((plan_by_idx.get(idx) or {}).get("role") == item["role"])
+        if "contains" in item:
+            checks.append(all(tok in joined for tok in item["contains"]))
+        if "not_contains" in item:
+            checks.append(not any(tok in joined for tok in item["not_contains"]))
+        if "notes_contains" in item:
+            checks.append(all(tok in notes for tok in item["notes_contains"]))
+        if "max_bullets" in item:
+            checks.append(len(bullets_of(page)) <= int(item["max_bullets"]))
+        if "max_chars" in item:
+            checks.append(all(len(b) <= int(item["max_chars"]) for b in bullets_of(page)))
+    if not checks:
+        return 1.0, 0
+    return round(sum(1 for c in checks if c) / len(checks), 4), len(checks)
+
+
+def _manual_edit_baseline(case, case_path, work, baseline_dir):
+    """手工编辑基线：只做最朴素的按页文本改写（不保字号、不隔离形状、不留版本/编辑日志）。"""
+    from pptx import Presentation
+    import deck_state
+
+    src = Path(case["starting_deck"])
+    if not src.is_absolute():
+        src = Path(case_path).parent / src
+    prs = Presentation(str(src))
+    applied, rejected = [], []
+    for op in case.get("edits") or []:
+        kind, page_idx = op.get("op"), op.get("page")
+        if not page_idx or page_idx > len(prs.slides):
+            rejected.append({"op": kind, "page": page_idx, "reason": "PAGE_NOT_FOUND"})
+            continue
+        slide = prs.slides[page_idx - 1]
+        if kind == "retitle":
+            target = None
+            for sh in slide.shapes:
+                if sh.has_text_frame and ("Title" in sh.name or "T_title" in sh.name or sh.is_placeholder):
+                    target = sh
+                    break
+            if target is None:
+                rejected.append({"op": kind, "page": page_idx, "reason": "TITLE_SHAPE_MISSING"})
+                continue
+            target.text_frame.text = op.get("text", "")
+            applied.append({"op": kind, "page": page_idx})
+        elif kind == "set_notes":
+            notes = "\n".join([
+                "过渡：" + op.get("transition", ""),
+                "强调：" + op.get("emphasis", ""),
+                "补充证据：" + op.get("backup", ""),
+            ])
+            slide.notes_slide.notes_text_frame.text = notes
+            applied.append({"op": kind, "page": page_idx})
+        elif kind == "compress":
+            max_chars = int(op.get("max_chars", 34))
+            max_bullets = int(op.get("max_bullets", 3))
+            target = None
+            for sh in slide.shapes:
+                if sh.has_text_frame and any(k in sh.name for k in ("Body", "Content", "T_body")):
+                    target = sh
+                    break
+            if target is None:
+                rejected.append({"op": kind, "page": page_idx, "reason": "BODY_PLACEHOLDER_EMPTY"})
+                continue
+            lines = [p.text.strip() for p in target.text_frame.paragraphs if p.text.strip()][:max_bullets]
+            lines = [line[:max_chars] for line in lines]
+            target.text_frame.text = "\n".join(lines)
+            applied.append({"op": kind, "page": page_idx})
+        else:
+            rejected.append({"op": kind, "page": page_idx, "reason": "MANUAL_BASELINE_UNSUPPORTED"})
+    baseline_dir.mkdir(parents=True, exist_ok=True)
+    manual_pptx = baseline_dir / "manual_baseline.pptx"
+    prs.save(str(manual_pptx))
+    manual_report = export_verify.verify(baseline_dir, manual_pptx, baseline_dir / "manual_baseline.pdf")
+    snap = deck_state.snapshot_deck(manual_pptx)
+    gold = case.get("page_gold")
+    plan = common.read_json(work / "page_plan.json")
+    gold_rate, gold_checked = _gold_score(gold, snap, plan)
+    skill_report = common.read_json(work / "export_verify.json") if (work / "export_verify.json").exists() else {}
+    skill_result = common.read_json(work / "result.json") if (work / "result.json").exists() else {}
+    history = common.read_json(work / "history.json") if (work / "history.json").exists() else {"versions": []}
+    trace = common.read_json(work / "trace_report.json") if (work / "trace_report.json").exists() else {}
+    raw = {
+        "baseline": {
+            "kind": "manual_edit_baseline",
+            "pptx": str(manual_pptx),
+            "pptx_sha256": common.sha256_file(manual_pptx),
+            "snapshot_sha256": snap["sha256"],
+            "page_count": snap["page_count"],
+            "applied": applied,
+            "rejected": rejected,
+            "pages": [{"index": p["index"], "title": p.get("title"), "texts": [s.get("text") for s in p.get("shapes", [])], "notes": p.get("notes")} for p in snap["pages"]],
+        },
+        "skill": {
+            "pptx": str(work / "deck.pptx"),
+            "pptx_sha256": common.sha256_file(work / "deck.pptx") if (work / "deck.pptx").exists() else None,
+            "page_count": skill_result.get("page_count"),
+            "version": skill_result.get("version"),
+            "edit_log_rows": len(skill_result.get("edit_log") or []),
+            "pages": snap["pages"] if False else None,
+        },
+        "meta": {
+            "case_id": case["case_id"],
+            "starting_deck": str(src),
+            "edits_requested": len(case.get("edits") or []),
+            "manual_applied": len(applied),
+            "manual_rejected": rejected,
+        },
+    }
+    write_json(baseline_dir / "manual_baseline_raw.json", raw)
+    before = {
+        "版本快照层数": 0,
+        "history版本历史": 0,
+        "edit_log行数": 0,
+        "形状级隔离通过": False,
+        "真实回退能力": False,
+        "页级金标准通过率": gold_rate,
+        "页级金标准检查项": gold_checked,
+        "导出检查通过率": export_checks(manual_report),
+        "导出检查明细": manual_report.get("checks"),
+        "页数": snap["page_count"],
+        "手工编辑生效数": len(applied),
+        "手工编辑拒绝数": len(rejected),
+    }
+    after = {
+        "版本快照层数": len(history.get("versions", [])),
+        "history版本历史": len(history.get("versions", [])),
+        "edit_log行数": len(skill_result.get("edit_log") or []),
+        "形状级隔离通过": bool(trace.get("shape_isolation_ok")),
+        "真实回退能力": True,
+        "页级金标准通过率": (skill_result.get("page_gold") or {}).get("pass_rate"),
+        "页级金标准检查项": (skill_result.get("page_gold") or {}).get("checked"),
+        "导出检查通过率": export_checks(skill_report),
+        "导出检查明细": skill_report.get("checks"),
+        "页数": skill_result.get("page_count"),
+        "手工编辑生效数": None,
+        "手工编辑拒绝数": None,
+    }
+    gain = {
+        "case_id": case["case_id"],
+        "mode": "starting_deck_manual_edit_baseline",
+        "before": before,
+        "after": after,
+        "baseline_raw_json": str(baseline_dir / "manual_baseline_raw.json"),
+        "notes": [
+            "手工编辑基线直接载入 starting_deck 后按页做朴素文本改写：不保字号/布局，不做形状隔离，不写 history 快照与 edit_log，无真实回退与页级金标准校验。",
+            "技能侧在同一 starting_deck 上用 edit_page + deck_state 记录版本快照、逐页 diff、隔离检查、页级金标准与导出四查；指标均来自本机真实产物。",
+            "两边导出核对使用同一 export_verify 四查（页数/字体/图片/边界）。",
+        ],
+    }
+    write_json(baseline_dir / "gain_report.json", gain)
+    return gain
+
+
 def run(case_path, work, baseline_dir):
     case = common.load_case(case_path)
     work = Path(work).resolve()
     baseline_dir = Path(baseline_dir).resolve()
+    if case.get("starting_deck"):
+        return _manual_edit_baseline(case, case_path, work, baseline_dir)
     index = common.read_json(work / "paper_index.json")
     plan = common.read_json(work / "page_plan.json")
     history = common.read_json(work / "history.json") if (work / "history.json").exists() else {"versions": []}

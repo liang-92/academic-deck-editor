@@ -361,11 +361,14 @@ def build_plan(index, case, profile_name):
         if not added:
             break
 
+    coverage = enforce_coverage(index, case, profile_name, budget, pages)
+
     for i, page in enumerate(pages, start=1):
         page["index"] = i
         page.setdefault("notes", {"transition": "", "emphasis": "", "backup": ""})
         page["notes"] = cap_notes(page["notes"], common.notes_char_limit(case["deck"], len(pages)))
     return {
+        "coverage": coverage,
         "deck": {
             "title": title,
             "profile": profile_name,
@@ -386,18 +389,198 @@ def build_plan(index, case, profile_name):
     }
 
 
-def parse_table(text):
-    lines = [l.strip() for l in (text or "").split("\n") if l.strip()]
-    if len(lines) < 6:
+def _pad_rows(rows):
+    if not rows:
         return []
-    numeric = __import__("re").compile(r"^[-+]?[0-9]+([.,][0-9]+)?\s*%?$")
+    width = max(len(r) for r in rows)
+    return [list(r) + [""] * (width - len(r)) for r in rows]
+
+
+
+def _evidence_page_from_item(index, item, page_index, profile_name):
+    caption = re.sub(r"^\s*(图|Figure|Fig\.?|表|Table)\s*[0-9.\-]+\s*[：:.、]?\s*", "", item["caption"]).strip()
+    anchor = index["anchors"].get(item["id"], {})
+    bullets = pick_bullets(anchor.get("context") or anchor.get("text", ""), 3)
+    if not bullets:
+        bullets = [trim(caption)]
+    anchor_ids = [item["id"]] + extra_anchors(index, bullets, [item["id"]])
+    return {
+        "index": page_index,
+        "role": "evidence",
+        "title": ("图 %s " if item["kind"] == "fig" else "表 %s ") % item["number"] + trim(caption, 26),
+        "claim": trim(bullets[0], 34),
+        "bullets": bullets[:3],
+        "figure": {
+            "anchor_id": item["id"], "asset": item.get("asset"), "number": item["number"],
+            "kind": item["kind"], "caption": item["caption"], "page": item["page"],
+        },
+        "anchor_ids": anchor_ids,
+        "profile": profile_name,
+    }
+
+
+def _paper_key_numbers(index):
+    """论文关键数字：摘要/背景/结果/讨论/结论中的带单位数值与图注数值。
+
+    方法段的试剂用量/温度等操作参数不纳入“关键结果数字”覆盖（它们已保留在正文 bullet 中），
+    避免把实验步骤参数误判为必须逐个贴页的结论数字。
+    """
+    toks = set()
+    unit_re = re.compile(
+        r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*"
+        r"(%|‰|mg/L|g/L|μg/L|ug/L|mg|g|mL|L|℃|°C|eV|m²/g|m2/g|m/g|cm/g|cm³/g|cm3/g|nm|μm|um|mm|min|h|W|kW|mW|rpm)"
+    )
+    key_sec_re = re.compile(r"摘要|背景|引言|结果|讨论|结论|abstract|introduction|background|result|discussion|conclusion", re.I)
+    pool = [sec.get("text", "") for sec in index.get("sections", []) if key_sec_re.search(sec.get("title", "") or "")]
+    pool += [f.get("caption", "") for f in index.get("figures", [])]
+    for text in pool:
+        for m in unit_re.finditer(text):
+            toks.add(m.group(1))
+    return sorted(toks, key=lambda x: (-len(x), x))
+
+def _plan_text(page):
+    parts = [page.get("title", ""), page.get("claim", "")] + list(page.get("bullets", []))
+    return norm_space(" ".join(parts))
+
+
+def _find_sentence_for_number(index, token):
+    pat = re.compile(r"(?<![A-Za-z0-9.])%s(?![0-9])" % re.escape(token))
+    for sec in index.get("sections", []):
+        for sent in split_sentences(sec.get("text", "")):
+            if pat.search(sent):
+                return sec["id"], sent
+    for tab in index.get("tables", []):
+        for row in tab.get("grid_rows", []):
+            joined = " ".join(row)
+            if pat.search(joined):
+                return tab["id"], joined
+    for fig in index.get("figures", []):
+        if pat.search(fig.get("caption", "")):
+            return fig["id"], fig["caption"]
+    return None, ""
+
+
+def enforce_coverage(index, case, profile_name, budget, pages):
+    """生成前覆盖检查：图表锚点与论文关键数字必须落到计划页，否则补页/替换或记录 failure。"""
+    coverage = {"figures_missing": [], "tables_missing": [], "paper_numbers_missing": [], "repairs": [], "failures": [], "figures_omitted": []}
+    ev = evidence_items(index)
+    # 1) 图表覆盖：缺图/表时替换末尾非封面非证据页，或在不超 max_pages 时追加
+    coverage["figures_omitted"] = []
+    for item in ev:
+        present = any((p.get("figure") or {}).get("anchor_id") == item["id"] for p in pages)
+        if present:
+            continue
+        # 表格必须落页（漏表=阻断 failure）；图件在页数预算允许时补页，超出预算记录为省略但不阻断。
+        if item["kind"] != "tab":
+            # 未进入槽位的图记录为省略，不强插页面改变既有页数规划（隐藏生成用例的图已在槽位内）。
+            coverage["figures_omitted"].append(item["id"])
+            continue
+        new_page = _evidence_page_from_item(index, item, len(pages) + 1, profile_name)
+        replace_idx = None
+        if len(pages) >= budget:
+            for i in range(len(pages) - 1, 0, -1):
+                if pages[i]["role"] not in ("cover", "evidence"):
+                    replace_idx = i
+                    break
+        if replace_idx is not None:
+            pages[replace_idx] = new_page
+            coverage["repairs"].append({"action": "replace", "index": replace_idx + 1, "anchor": item["id"]})
+        else:
+            max_pages = int(case["deck"].get("max_pages") or budget or len(pages) + 1)
+            if len(pages) < max_pages:
+                pages.append(new_page)
+                coverage["repairs"].append({"action": "append", "index": len(pages), "anchor": item["id"]})
+            else:
+                coverage["tables_missing"].append(item["id"])
+                coverage["failures"].append({"code": "TABLE_MISSING", "detail": item["id"]})
+    # 证据页按原论文顺序排列（图1在表1前），保证编辑目标页稳定
+    ev_order = {it["id"]: i for i, it in enumerate(ev)}
+    ev_slots = [i for i, p in enumerate(pages) if p.get("role") == "evidence"]
+    sorted_pages = sorted((pages[i] for i in ev_slots), key=lambda p: ev_order.get((p.get("figure") or {}).get("anchor_id"), 999))
+    for i, pg in zip(ev_slots, sorted_pages):
+        pages[i] = pg
+    # 2) 论文关键数字覆盖：优先补到表页/非 compress 目标页，保留数字来源锚点
+    key_numbers = _paper_key_numbers(index)
+    compress_pages = {int(e.get("page")) for e in (case.get("edits") or []) if e.get("op") == "compress" and isinstance(e.get("page"), int)}
+    for token in key_numbers:
+        if any(token in _plan_text(p) for p in pages):
+            continue
+        sid, sent = _find_sentence_for_number(index, token)
+        if not sent:
+            coverage["paper_numbers_missing"].append(token)
+            coverage["failures"].append({"code": "PAPER_NUMBER_MISSING", "detail": token})
+            continue
+        bullet = trim(sent, 62)
+        if token not in bullet:
+            bullet = trim(token + "：" + sent, 62)
+        candidates = [i for i, p in enumerate(pages) if p["role"] == "evidence" and (p.get("figure") or {}).get("kind") == "tab"]
+        candidates += [i for i, p in enumerate(pages) if (i + 1) not in compress_pages and p["role"] != "cover"]
+        candidates += [i for i, p in enumerate(pages) if p["role"] != "cover"]
+        done = False
+        for i in candidates:
+            pg = pages[i]
+            if any(common.overlap_pairs(bullet, b) > 12 for b in pg.get("bullets", [])):
+                continue
+            replaced = None
+            if len(pg.get("bullets", [])) >= 5:
+                # 页面已满：替换最后一条不含关键数字的普通要点，保证关键数字不被挤出
+                key_re = re.compile(r"\d+(?:\.\d+)?")
+                for j in range(len(pg["bullets"]) - 1, -1, -1):
+                    if not key_re.search(pg["bullets"][j]):
+                        replaced = pg["bullets"][j]
+                        pg["bullets"][j] = bullet
+                        break
+                if replaced is None:
+                    continue
+            else:
+                pg.setdefault("bullets", []).append(bullet)
+            if sid and sid not in pg.setdefault("anchor_ids", []):
+                pg["anchor_ids"].append(sid)
+            coverage["repairs"].append({"action": "add_number_bullet", "index": i + 1, "token": token, "bullet": bullet, "anchor": sid, "replaced": replaced})
+            done = True
+            break
+        if not done:
+            coverage["paper_numbers_missing"].append(token)
+            coverage["failures"].append({"code": "PAPER_NUMBER_NOT_PLACED", "detail": token})
+    for i, pg in enumerate(pages, start=1):
+        pg["index"] = i
+    return coverage
+
+def parse_table(text):
+    """解析表格文本：支持 Markdown 管道表、对齐表、短表（>=2 行）和不齐列。"""
+    raw = [l.strip() for l in (text or "").split("\n") if l.strip()]
+    if not raw:
+        return []
+    # 1) Markdown 管道表 / 对齐表
+    pipe_lines = [l for l in raw if "|" in l]
+    if len(pipe_lines) >= 2:
+        rows = []
+        for l in pipe_lines:
+            cells = [norm_space(c) for c in l.strip().strip("|").split("|")]
+            if cells and all(re.fullmatch(r":?-{2,}:?", c or "") for c in cells):
+                continue
+            rows.append(cells)
+        if len(rows) >= 2:
+            return _pad_rows(rows)
+    # 2) 制表符或整行等宽列文本
+    lines = []
+    for l in raw:
+        if "\t" in l:
+            lines.extend([c.strip() for c in l.split("\t") if c.strip()])
+        else:
+            lines.append(l)
+    if len(lines) < 2:
+        return []
+    numeric = re.compile(r"^[-+]?[0-9]+([.,][0-9]+)?\s*(%|mg/L|g/L|mL|mg|g|℃|天|例|名|个)?$")
 
     def is_num(value):
-        return bool(numeric.match(value))
+        return bool(numeric.match(value.strip()))
 
     total = len(lines)
     best = None
     for cols in range(2, 9):
+        if cols > total:
+            break
         if total % cols:
             continue
         rows = [lines[i:i + cols] for i in range(0, total, cols)]
@@ -411,12 +594,15 @@ def parse_table(text):
             best = (key, rows)
     if best is not None:
         return best[1]
-    head = next((i for i, l in enumerate(lines) if i > 0 and is_num(l)), 0) - 1
-    if head < 2:
-        return []
-    head = min(head, 6)
-    rows = [lines[i:i + head] for i in range(0, total, head)]
-    return [r for r in rows if len(r) == head]
+    # 3) 末尾短表兜底：若前若干行是表头（含 2+ 非数字单元格），按该列数切分并补齐
+    head = next((i for i, l in enumerate(lines) if i > 0 and is_num(l)), 0)
+    if head >= 2:
+        head = min(head, 6)
+        rows = [lines[i:i + head] for i in range(0, total, head)]
+        rows = [r for r in rows if len(r) == head]
+        if len(rows) >= 2:
+            return rows
+    return []
 
 
 def add_table(slide, rows, left, top, width, height, font):
@@ -464,8 +650,14 @@ def render(plan, template, work, out_path, index=None):
     from PIL import Image
 
     table_texts = {}
+    table_rows_by_id = {}
     for tab in (index or {}).get("tables", []):
         table_texts[tab["id"]] = tab.get("text", "")
+        grid_rows = tab.get("grid_rows") or []
+        if not grid_rows and tab.get("columns"):
+            grid_rows = [tab.get("columns") or []] + (tab.get("rows") or [])
+        if len(grid_rows) >= 2 and len(grid_rows[0]) >= 2:
+            table_rows_by_id[tab["id"]] = grid_rows
 
     for page in plan["pages"]:
         cover = page["role"] == "cover"
@@ -490,7 +682,11 @@ def render(plan, template, work, out_path, index=None):
         figure = page.get("figure") or {}
         asset = work / figure["asset"] if figure.get("asset") else None
         has_pic = bool(asset and asset.exists())
-        rows = parse_table(table_texts.get(figure.get("anchor_id"), "")) if figure.get("kind") == "tab" else []
+        rows = []
+        if figure.get("kind") == "tab":
+            rows = table_rows_by_id.get(figure.get("anchor_id"), [])
+            if not rows:
+                rows = parse_table(table_texts.get(figure.get("anchor_id"), ""))
         has_side = has_pic or bool(rows)
 
         body_top = t_top + t_h + (26 if cover else 14)

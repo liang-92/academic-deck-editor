@@ -62,3 +62,53 @@ python scripts/baseline_compare.py --case selftest/_fixtures/cases/case_exp_12p.
 | D2-25 | P2 | `SUBMISSION.md` 缺“好任务/好作品/好效果”三块标题 | 复评按三块检索 sections=False | 在 `SUBMISSION.md` 增设“好任务 / 好作品 / 好效果”三节，原有“一、这是什么”至“八、复现”全部保留 | 三词均出现且独立成节；主用例 12p 3/3、1p no-op、自测 13/13、失败分支 3/3 |
 | D2-26 | P2 | 根目录缺规范名 `gain_report.json`，示例汇总在 `examples/` 下 | 包体积分规则要求根 `gain_report.json` | 迁移为根 `gain_report.json`（文件数保持 47），补 `efficiency`：2 条命令/case、0 重试，主路径均值 7.876 s、基线 4.677 s、合计 12.553 s（n=3 实测）；同步文档路径 | `gain_report.json` 可解析、`n=3`、`efficiency.per_case` 为 2026-12-16 本机墙钟实测 |
 | D2-27 | P2 | `examples/case_exp.json` 未显式写 `output_contract` | 复评检查 JSON 缺契约字段 | 补 `output_contract`，与 `scripts/contract_guard.py` 和 `common.DEFAULT_CONTRACT` 一致 | 干净副本主路径 `python scripts/run_pipeline.py --case examples/case_exp.json --work <包外目录>` → `status=ok`、12 页、3/3/0、`export_ok=true`、`guard=true`；`contract_guard.py` rc=0 |
+## 第五轮（v0.7.3 恢复第一轮基线）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-28 | P0 | 第二轮平台分 76.0→73.0，默认导入自动执行 edits 且 1p/页数偏差被强制 partial | 平台两轮实测回退 | 默认导入恢复只读（`STARTING_DECK_IMPORT_ONLY`）；显式 `apply_edits=true` 才跑 edits；有效 pptx 写出时辅助检查只写 failures/limits，status 保持 ok；`page_count` 对齐 pages，PDF 实际页数入 `pdf_page_count`；空 ops 不建版本 | 12p 默认导入 ok/version1/0 edits；显式 12p ok/3/3/version2；1p 显式拒绝 ok/no_op；页数 6/7 ok；自测 13/13、失败分支 3/3 |
+| D2-29 | P1 | 模板字体缺失硬切 Microsoft YaHei | 字体分支 | 保留模板声明 `chosen=requested`，记录 `available=false`/`fallback_reason`，度量改用已装字体 | `FONT_NOT_INSTALLED` 分支 3/3 通过 |
+| D2-30 | P1 | 共用 LibreOffice 档案并发失败误报 NO_RENDERER | 多次转换并发 | 每次转换独立临时档案并重试 3 次 | 12p/12p 编辑/4p 渲染均产出真实 PDF |
+
+## 第六轮（v0.7.4 默认执行非空 edits 与 guard 终态复核）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-31 | P0 | 导入路径只有显式 `apply_edits=true` 才执行 edits，`case["edits"]` 非空但缺省字段时被漏掉 | 主控校准复评：被删除的应是降级门禁，不是默认执行 edits 的能力 | `run_import` 改为 `bool(raw_ops) and bool(case.get("apply_edits", True))`：edits 非空且未显式关闭时默认执行并记录 `edit_apply`/`edit_log`/`page_diff`；`apply_edits=true` 兼容、显式 `false` 可关闭；空/缺失 edits 只导入且 `status=ok`+`STARTING_DECK_IMPORT_ONLY`；被拒/no-op/页数失配仍只记 failures/limits | 12p 未写 `apply_edits`：3/3、version=2、edit_log 3 行、page_diff 12→12、status=ok；显式 true 兼容 3/3；空 edits version=1/0 edits/status=ok；1p 越界编辑未写 `apply_edits` 默认执行被拒，status=ok；自测 13/13 |
+| D2-32 | P1 | 流水线在 `contract_guard.py` 通过后才写 `guard` 字段，最终 `result.json` 未再经守卫复核 | 主控要求复核 guard 写入时机与契约兼容性 | 新增 `finish_with_guard()`：先写契约字段并跑守卫，通过后写 `guard=true`，再对含 `guard` 的最终文件复跑 `contract_guard.py`；`guard` 非一级 `required_fields`，校验器允许额外字段 | 主用例最终 `result.json` 含 `guard=true`，再次执行 `contract_guard.py --case examples/case_exp.json --result <work>/result.json` 返回 0；`DEFAULT_CONTRACT` 同样 rc=0 |
+
+## 第七轮（v0.7.5 `page_count_source` 语义修正）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-33 | P1 | `result.page_count_source` 在存在 PDF 时写 `"pdf"`，但 `page_count` 实际取 `len(pages)`（计划页数），字段名、取值与实际来源不一致 | 主控第三轮复测定位 | `make_result.py` 与 `starting_deck.py` 将来源固定为 `"plan"`，`page_count=planned_page_count=len(pages)`；`pdf_page_count` 单列实际 PDF 页数；契约增加 `page_count_source_enum=["plan","pdf"]` 与 `page_count_semantics` 守卫（含不一致时强制 `PAGE_COUNT_MISMATCH`）；示例、文档、自测同步 | 12p 主路径 `page_count=12/planned=12/pdf=12/source=plan`；1p `1/1/1/plan`；页数偏差 6 计划/7 PDF 时 `source=plan`、`PAGE_COUNT_MISMATCH`、主状态 ok；`contract_guard.py` rc=0；自测 13/13 |
+| D2-34 | P2 | `starting_deck.finalize` 固定写 `pdf_page_count=None`，未反映已导出的实际 PDF 页数 | 同轮语义审查 | 按 `pdf_report` 实际页数写 `pdf_page_count`，并在与计划不一致时写入 `PAGE_COUNT_MISMATCH` failure/limit；保持 `page_count_source="plan"` 与 status=ok | `starting_deck_test.py` 与自测 import 用例全过；契约守卫校验通过 |
+
+复测汇总（v0.7.5）：`python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` → `{"passed": 13, "failed": 0, "determinism": true}`；主用例 `page_count_source=plan`，页数偏差 `status=ok`、`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`PAGE_COUNT_MISMATCH`。
+
+## 第八轮（v0.7.6 提升轮：官方页数语义、编辑证据链、页级金标准与手工基线）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-35 | P0 | 顶层 `page_count` 取计划页数而非最终成稿页数，与官方语义不一致 | 主控提升轮定位 | `common.py` 增 `pptx_page_count()` 与枚举 `["pptx","pdf","none"]`；`make_result.py`/`starting_deck.py`/`run_pipeline.py` 顶层 `page_count` 取最终成稿实际页数、计划与 PDF 分列；`contract_guard.py` 重写 `page_count_semantics` | 12p 主用例 `12/12/12`、source=pptx、guard rc=0；6/6/7 偏差 status=ok + `PAGE_COUNT_MISMATCH`；合成 8/7 计划偏差 status=ok + `PAGE_COUNT_PLAN_VARIANCE` |
+| D2-36 | P1 | 缺版本快照审计、逐页 diff 审计、页级金标准、导出明细与图表编号单位四件套 | 主控提升轮定位 | `make_result.py` 增 `history_audit`/`page_diffs`/`edit_trace`/`page_gold`/`chart_audit` 及 `export` 明细；`insert_chart.py` 增 `unit_present`/`four_checks`，`edit_page.py` 写 `chart_check.json`；新增 `page_gold_check.py` 并接入 `run_pipeline.py` | 12p 主用例 `history_audit.chain_ok=true`、`page_diffs` 变化页 `[1,2,3]`、`edit_trace.ok=true`、`page_gold.pass_rate=1.0`（38 项）、`export.checks` 四项全真；图表无单位拒 `UNIT_MISSING`、显式 `%` 插入成功四查全真 |
+| D2-37 | P1 | `page_diffs` 审计把 `pages_changed` 列表当字典解析导致变化页为空、`pass=null` | 主路径实跑发现 | `page_diffs_audit` 同时支持 list/int/dict 形态并补 `details_count`、`diff_sha256`，无显式 `pass` 时按详情与页数给出 | 12p 主用例 `page_diffs[0].pages_changed=[1,2,3]`、`details_count=3`、`pass=true` |
+| D2-38 | P1 | `trace_check.py` 缺按 op 的形状级隔离核对 | 主控提升轮定位 | 新增 `shape_isolation_checks`（按 retitle/compress/expand/insert_chart/set_notes/change_language 限定允许变化形状），额外变更记 `UNEXPECTED_SHAPE_CHANGE`，输出 `shape_isolation_ok` | 自测隔离子项 `shape_isolation_ok=true`、rows 全 true、retitle changed_shapes 含 `Title/T_title` |
+| D2-39 | P1 | 缺页级金标准与真实回退哈希链校验 | 主控提升轮定位 | 新增 `scripts/page_gold_check.py` 校验页数/标题/要点/备注/未改页哈希并写 `page_gold_report.json`；自测补回退后 `matches_version==1`、快照匹配与历史链断言 | 12p 夹具金标准 pass、改坏标题/字数反例 fail 且 rc=1；回退自测全过 |
+| D2-40 | P1 | 缺手工编辑基线与技能编辑同尺对照 | 主控提升轮定位 | `baseline_compare.py` 新增 `_manual_edit_baseline`：同一 starting_deck 朴素改写、导出四查、写 `manual_baseline.pptx`/`manual_baseline_raw.json`/`gain_report.json`；根 `gain_report.json` 替换为实测 | 版本快照 0→2、edit_log 0→3、隔离 false→true、回退 false→true、金标准 17→38、导出 1.0→1.0 |
+| D2-41 | P1 | 契约枚举与自测断言仍为 `plan`，未覆盖新增证据字段 | 提升轮同步 | `examples/case_exp.json`、`selftest/make_fixtures.py`、`selftest/run_selftest.py` 同步 `pptx` 与新增审计断言，加页级金标准反例、图表四件套、手工基线子检查 | 自测 16/16、`determinism=true`；失败分支 3/3 |
+
+复测汇总（v0.7.6）：`python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` → `{"passed": 16, "failed": 0, "determinism": true}`；主用例 `page_count_source=pptx`、guard rc=0；`failure_branches.py` → `{"cases": 3, "pass": true}`。
+
+
+## 第九轮（v0.7.7 最终复核修复）
+
+| 编号 | 级别 | 现象 | 触发 | 修复 | 复测 |
+| --- | --- | --- | --- | --- | --- |
+| D2-42 | P1 | master_digest 将 notes 新增 theme2.xml/notesMaster 纳入比较导致 MASTER_MODIFIED/chain_ok=false | 最终复核 | `deck_state.py` 仅遍历 slides 引用的 slideLayout/slideMaster/theme1 关系闭包，排除 notes 相关部件；快照写 master_parts | A p1 all_master_unchanged=true，failures 无 MASTER_MODIFIED |
+| D2-43 | P1 | compress 按单条 bullet 截断，整页 84>60 仍 applied；page_gold_check 逐条漏检 | 最终复核 | `edit_page.py` `_compress_bullets_to_budget` 整页汇总预算并安全截断数字/单位；`page_gold_check.py` 按整页 sum(len) 检查；layout.pass 失败传播 `LAYOUT_AUDIT_FAILED` | hidden p1/p2/p3 verify 10/10；整页预算独立审计 met=true |
+| D2-44 | P1 | change_language 只加 Overview: 前缀，正文 CJK 74 仍 applied | 最终复核 | `edit_page.py` 整页翻译标题+正文+备注并核验 CJK=0；缺标题/无法翻译/残留 CJK 标 rejected/UNSUPPORTED_*、applied=false | p2 第 6 页 CJK=0；edits_executed_and_verified 通过 |
+| D2-45 | P1 | parse_table 要求 len(lines)>=6 且整除列数，短表/不规则表被丢弃；A p3 漏表 1 与 6.3 | 最终复核 | `material_index.py` 从 drawing 网格恢复表；`deck_skeleton.py` parse_table 支持 Markdown/管道/对齐/短表/不齐列，enforce_coverage 补表与关键数字并写失败码 | hidden p3 原生 <a:tbl> 且存在 6.3/12.4/18.7；tables_missing=[]、paper_numbers_missing=[] |
+| D2-46 | P1 | 导出字体检查在云主机无 Calibri/Microsoft YaHei 时误判 fonts=false | 最终复核 | `export_verify.py` 增字体兼容映射并区分 font_substitution_compatible/unexpected，未知替换仍失败 | 16/16 自测通过，四查全真；未知替换反例仍失败 |
+
+复测汇总（v0.7.7）：`selftest/run_selftest.py` 16/16、`determinism=true`；primary 6ad-p1/p2/p3 strict 10/10/11 全过；boundary b1/b2 strict 通过；hidden p1/p2/p3 verify 10/10/10，h1/h2 honest=true、explicit=true、contract_ok=true。

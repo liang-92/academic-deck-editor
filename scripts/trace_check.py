@@ -29,10 +29,51 @@ ELEMENT_BY_OP = {
     "retitle": {"Title", "T_title", "Title 1"},
     "compress": {"Content Placeholder", "T_body", "T_body_fallback"},
     "expand": {"Content Placeholder", "T_body", "T_body_fallback"},
-    "insert_chart": {"Picture", "T_caption"},
+    "insert_chart": {"Picture", "T_caption", "T_body", "Content Placeholder"},
     "set_notes": set(),
     "change_language": {"Title", "T_title", "Title 1"},
 }
+
+
+def _shape_allowed(kind, name):
+    if kind == "set_notes":
+        return False
+    if kind == "insert_chart":
+        return any(k in name for k in ("Picture", "T_caption", "T_body", "Content", "Body"))
+    wanted = ELEMENT_BY_OP.get(kind) or set()
+    return any(w in name for w in wanted)
+
+
+def shape_isolation_checks(entry, pa, pb, row):
+    """只改目标页目标形状：按 op 允许的形状集合检查该页所有变更元素。"""
+    ops = entry.get("ops") or []
+    by_page = {}
+    for op in ops:
+        if op.get("page") is None:
+            continue
+        if op.get("op") in ("move_page", "reorder", "delete_page"):
+            continue
+        by_page.setdefault(int(op["page"]), []).append(op.get("op"))
+    extra_failures, details = [], {}
+    covered = 0
+    for page, kinds in by_page.items():
+        names = changed_shapes(pa.get(page), pb.get(page))
+        allowed_names = {n for n in names if any(_shape_allowed(k, n) for k in kinds)}
+        extra = sorted(names - allowed_names)
+        details[page] = {"ops": kinds, "changed_shapes": sorted(names), "allowed_shapes": sorted(allowed_names), "unexpected_shapes": extra}
+        covered += 1
+        if extra:
+            extra_failures.append({
+                "version": entry["version"],
+                "page": page,
+                "ops": kinds,
+                "why": "UNEXPECTED_SHAPE_CHANGE",
+                "unexpected": extra,
+                "changed": sorted(names),
+            })
+    row["shape_isolation"] = details
+    row["shape_isolation_ok"] = not extra_failures
+    return extra_failures, covered
 
 
 def element_ok(op, changed):
@@ -59,6 +100,8 @@ def check(work):
     history = common.read_json(work / "history.json")
     versions = history["versions"]
     failures, rows = [], []
+    isolation_failures = []
+    isolation_checked_pages = 0
     for entry in versions[1:]:
         prev = common.read_json(work / ("snapshots/state_v%d.json" % (entry["version"] - 1)))
         cur = common.read_json(work / ("snapshots/state_v%d.json" % entry["version"]))
@@ -99,14 +142,21 @@ def check(work):
                 failures.append({"version": entry["version"], "why": "ELEMENT_MISMATCH", "op": op.get("op"), "changed": sorted(names)})
             else:
                 row.setdefault("elements", {})[page] = sorted(names)
+        extra_failures, covered = shape_isolation_checks(entry, pa, pb, row)
+        isolation_failures.extend(extra_failures)
+        isolation_checked_pages += covered
+        failures.extend(extra_failures)
         rows.append(row)
     report = {
         "versions": len(versions),
         "checked": len(rows),
         "ok": not failures,
+        "shape_isolation_ok": not isolation_failures,
+        "shape_isolation_checked_pages": isolation_checked_pages,
         "failures": failures,
+        "isolation_failures": isolation_failures,
         "rows": rows,
-        "definition": "每条编辑指令必须能落到具体页与具体元素：真实改动页 == 记录的 target_pages，改动元素与指令类型相符",
+        "definition": "每条编辑指令必须能落到具体页与具体元素：真实改动页 == 记录的 target_pages，改动元素与指令类型相符，且目标页只改目标形状（额外形状变更记 UNEXPECTED_SHAPE_CHANGE）",
     }
     write_json(work / "trace_report.json", report)
     return report
@@ -117,7 +167,7 @@ def main():
     ap.add_argument("--work", default="work")
     args = ap.parse_args()
     report = check(Path(args.work).resolve())
-    print(json.dumps({"versions": report["versions"], "checked": report["checked"], "ok": report["ok"], "failures": report["failures"]}, ensure_ascii=False))
+    print(json.dumps({"versions": report["versions"], "checked": report["checked"], "ok": report["ok"], "shape_isolation_ok": report["shape_isolation_ok"], "failures": report["failures"]}, ensure_ascii=False))
     return 0 if report["ok"] else 1
 
 

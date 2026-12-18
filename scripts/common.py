@@ -264,6 +264,9 @@ DEFAULT_CONTRACT = {
         "pptx_path",
         "pdf_path",
         "page_count",
+        "planned_page_count",
+        "pdf_page_count",
+        "page_count_source",
         "pages",
         "artifacts",
         "failures",
@@ -273,7 +276,22 @@ DEFAULT_CONTRACT = {
     "status_enum": ["ok", "partial", "failed"],
     "page_status_enum": ["ok", "degraded", "failed"],
     "page_required_keys": ["index", "role", "claim", "anchors", "fit", "notes_ok", "status"],
+    "page_count_source_enum": ["pptx", "pdf", "none"],
 }
+
+
+def pptx_page_count(path):
+    """返回最终 PPTX 的实际页数；文件缺失或非法时返回 None。"""
+    if not path:
+        return None
+    p = Path(path)
+    if not p.exists() or p.stat().st_size <= 0:
+        return None
+    try:
+        from pptx import Presentation
+        return len(Presentation(str(p)).slides)
+    except Exception:
+        return None
 
 
 def time_suggested_pages(deck):

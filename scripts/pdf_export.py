@@ -19,6 +19,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -65,20 +67,40 @@ def export_with_libreoffice(pptx_path, pdf_path):
                 break
     if not soffice:
         return False, "libreoffice_missing"
-    try:
-        subprocess.run(
-            [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(Path(pdf_path).parent), str(pptx_path)],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=180,
-        )
-        produced = Path(pdf_path).parent / (Path(pptx_path).stem + ".pdf")
-        if produced != Path(pdf_path) and produced.exists():
-            produced.replace(pdf_path)
-        return True, "libreoffice"
-    except Exception as exc:
-        return False, "libreoffice_failed:%s" % type(exc).__name__
+    last = None
+    for attempt in range(3):
+        profile = tempfile.mkdtemp(prefix="deck_lo_")
+        try:
+            subprocess.run(
+                [
+                    soffice,
+                    "--headless",
+                    "--norestore",
+                    "-env:UserInstallation=" + Path(profile).as_uri(),
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    str(Path(pdf_path).parent),
+                    str(pptx_path),
+                ],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=120,
+            )
+            produced = Path(pdf_path).parent / (Path(pptx_path).stem + ".pdf")
+            if produced != Path(pdf_path) and produced.exists():
+                produced.replace(pdf_path)
+            if Path(pdf_path).exists():
+                return True, "libreoffice"
+        except Exception as exc:  # 并发使用同一 LibreOffice 档案时短暂失败，换独立档案重试
+            last = exc
+        finally:
+            shutil.rmtree(profile, ignore_errors=True)
+        if attempt < 2:
+            time.sleep(2)
+    reason = type(last).__name__ if last is not None else "NoOutput"
+    return False, "libreoffice_failed:%s" % reason
 
 
 def _package_root():

@@ -32,12 +32,63 @@ EMU = 12700
 
 
 def master_digest(prs):
-    parts = []
-    for part in prs.part.package.iter_parts():
-        name = str(part.partname)
-        if "slideMaster" in name or "slideLayout" in name or "theme" in name:
-            parts.append(name + ":" + hashlib.sha256(part.blob).hexdigest()[:16])
-    return hashlib.sha256(("|".join(sorted(parts))).encode("utf-8")).hexdigest()
+    """只比较 slides 实际引用的 slideLayout/slideMaster/theme1 关系闭包。
+
+    notes 写入会自动新增 notesSlide/notesMaster/theme2，它们不属于幻灯片母版闭包，
+    不能因此报 MASTER_MODIFIED；本函数从 slide 的关系出发按白名单 reltype 遍历。
+    """
+    parts = {}
+    queue = [slide.part for slide in prs.slides]
+    seen = set()
+    while queue:
+        part = queue.pop(0)
+        pname = str(part.partname)
+        if pname in seen:
+            continue
+        seen.add(pname)
+        rels = getattr(part, "rels", None)
+        if rels is None:
+            continue
+        for rel in list(rels.values()):
+            if getattr(rel, "is_external", False):
+                continue
+            reltype = str(getattr(rel, "reltype", "")).rsplit("/", 1)[-1]
+            if reltype not in ("slideLayout", "slideMaster", "theme"):
+                continue
+            try:
+                child = rel.target_part
+            except Exception:
+                continue
+            cname = str(child.partname)
+            parts[cname] = hashlib.sha256(child.blob).hexdigest()[:16]
+            queue.append(child)
+    return hashlib.sha256(("|".join("%s:%s" % (k, parts[k]) for k in sorted(parts))).encode("utf-8")).hexdigest()
+
+
+def master_parts(prs):
+    """返回母版关系闭包部件名列表，供审计记录。"""
+    names = []
+    queue = [slide.part for slide in prs.slides]
+    seen = set()
+    while queue:
+        part = queue.pop(0)
+        pname = str(part.partname)
+        if pname in seen:
+            continue
+        seen.add(pname)
+        for rel in list(getattr(part, "rels", {}).values()):
+            if getattr(rel, "is_external", False):
+                continue
+            reltype = str(getattr(rel, "reltype", "")).rsplit("/", 1)[-1]
+            if reltype not in ("slideLayout", "slideMaster", "theme"):
+                continue
+            try:
+                child = rel.target_part
+            except Exception:
+                continue
+            names.append(str(child.partname))
+            queue.append(child)
+    return sorted(set(names))
 
 
 def snapshot_deck(path):
@@ -77,6 +128,7 @@ def snapshot_deck(path):
         "page_count": len(pages),
         "pages": pages,
         "master_sha256": master_digest(prs),
+        "master_parts": master_parts(prs),
         "sha256": sha256_json(pages),
     }
 

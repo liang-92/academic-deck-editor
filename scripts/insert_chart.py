@@ -28,6 +28,42 @@ from pptx.util import Emu, Pt
 
 EMU = 12700
 
+UNIT_RE = re.compile(
+    r"(?:单位\s*[:：]\s*([^，,；;\s）)]+))"
+    r"|(?:[（(]([^（）()]{1,14})[）)])"
+    r"|([%‰℃]|(?<![A-Za-z])(?:nm|μm|um|mm|cm|mg|kg|min|ms|mL|mol|mmol|MPa|kPa|Pa|rpm|Hz|kHz|kW|kJ|mV|mA)(?:/[A-Za-z]+)?(?![A-Za-z]))"
+)
+
+
+UNIT_HINTS = [
+    ("%", ("降解率", "去除率", "抑制率", "转化率", "产率", "回收率", "贡献率", "模块度", "效率", "占比")),
+    ("m²/g", ("比表面积",)),
+    ("nm", ("粒径", "波长", "吸收边")),
+    ("eV", ("带隙", "禁带宽度")),
+    ("℃", ("温度", "煅烧")),
+    ("min", ("反应时间", "反应时长")),
+    ("mg/L", ("浓度", "溶出量")),
+]
+
+
+def infer_unit(anchor, fig=None):
+    """从显式 unit 之外的锚点标题/图注中推断单位；推断不到返回空串。
+
+    不扫描整页 context，避免把实验方法里的 mL/min 等无关单位贴到示意图上。
+    """
+    texts = [anchor.get("title", ""), (fig or {}).get("caption", "")]
+    for text in texts:
+        if not text:
+            continue
+        m = UNIT_RE.search(text)
+        if m:
+            return next((g for g in m.groups() if g), "").strip()
+    joined = " ".join(t for t in texts if t)
+    for unit, keywords in UNIT_HINTS:
+        if any(k in joined for k in keywords):
+            return unit
+    return ""
+
 
 def pt(v):
     return Emu(int(round(v * EMU)))
@@ -57,17 +93,29 @@ def insert(work, page, anchor_id, unit="", citation="", pptx_path=None, record=T
     plan = common.read_json(work / "page_plan.json")
     pptx_path = Path(pptx_path) if pptx_path else work / "deck.pptx"
     anchor = index["anchors"].get(anchor_id)
-    checks = {"anchor_exists": anchor is not None, "asset_exists": False, "number_unique": False, "citation_ok": False}
+    checks = {
+        "anchor_exists": anchor is not None,
+        "asset_exists": False,
+        "number_unique": False,
+        "unit_present": False,
+        "citation_ok": False,
+    }
     if anchor is None:
         return {"ok": False, "reason": "ANCHOR_MISSING", "page": page, "caption": "", "checks": checks}
+    fig = next((f for f in index["figures"] if f.get("id") == anchor_id), None)
     number = re.sub(r"^[a-z]+:", "", anchor_id).replace("-", ".")
     asset = None
-    for fig in index["figures"]:
-        if fig["id"] == anchor_id and fig.get("asset"):
-            asset = work / fig["asset"]
+    if fig and fig.get("asset"):
+        asset = work / fig["asset"]
     checks["asset_exists"] = bool(asset and asset.exists())
     if not checks["asset_exists"]:
         return {"ok": False, "reason": "ASSET_MISSING", "page": page, "caption": "", "checks": checks}
+    unit_source = "explicit" if unit else "inferred"
+    if not unit:
+        unit = infer_unit(anchor, fig)
+    checks["unit_present"] = bool(unit)
+    if not checks["unit_present"]:
+        return {"ok": False, "reason": "UNIT_MISSING", "page": page, "caption": "", "checks": checks}
 
     prs = Presentation(str(pptx_path))
     numbers = caption_numbers(prs)
@@ -118,6 +166,18 @@ def insert(work, page, anchor_id, unit="", citation="", pptx_path=None, record=T
     title_part = re.sub(r"^\s*(图|Figure|Fig\.?|表|Table)\s*[0-9.\-]+\s*[：:.、]?\s*", "", raw_title).strip()
     unit_text = "，单位：%s" % unit if unit else ""
     caption = "图 %s %s%s（源：第 %s 页）" % (number, title_part[:60], unit_text, anchor.get("page"))
+    checks["caption_present"] = bool(caption.strip())
+    four = {
+        "number": number,
+        "unit": unit,
+        "unit_source": unit_source,
+        "citation": citation,
+        "caption": caption,
+        "number_unique": checks["number_unique"],
+        "unit_present": checks["unit_present"],
+        "citation_ok": checks["citation_ok"],
+        "anchor_exists": checks["anchor_exists"],
+    }
     box = slide.shapes.add_textbox(pt(area_left), pt(slide_h - 82), pt(area_w), pt(30))
     box.name = "T_caption"
     box.text_frame.word_wrap = True
@@ -135,9 +195,9 @@ def insert(work, page, anchor_id, unit="", citation="", pptx_path=None, record=T
                 item["anchor_ids"].append(anchor_id)
     write_json(work / "page_plan.json", plan)
     if not record:
-        return {"ok": True, "page": page, "caption": caption, "checks": checks, "version": None}
+        return {"ok": True, "page": page, "caption": caption, "checks": checks, "four_checks": four, "anchor": anchor_id, "version": None}
     entry = deck_state.record(work, pptx_path, "插入%s" % anchor["title"])
-    return {"ok": True, "page": page, "caption": caption, "checks": checks, "version": entry["version"]}
+    return {"ok": True, "page": page, "caption": caption, "checks": checks, "four_checks": four, "anchor": anchor_id, "version": entry["version"]}
 
 
 def main():

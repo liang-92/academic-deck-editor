@@ -1,6 +1,6 @@
-# 编辑留痕（v0.7.2 真实运行）
+# 编辑留痕（v0.7.7 真实运行）
 
-## 12 页 starting_deck + 3 条 edits
+## 12 页 starting_deck + 3 条 edits（默认执行；case 显式 apply_edits=true 为兼容写法）
 
 | 版本 | 指令 | 页 | 形状 | 元素 | 改前 | 改后 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -12,10 +12,8 @@
 
 汇总：edits_requested=3，edits_applied=3，edits_rejected=0，version=2，limits=[]。
 
-## 1 页 starting_deck + 1 条 edits（no-op）
+## 1 页 starting_deck：空 edits 导入只读；未写 apply_edits 的越界编辑默认执行并拒绝但不降级
 
-| 版本 | 指令 | 页 | 结果 | 拒绝码 |
-| --- | --- | --- | --- | --- |
-| v1 | 单页 deck 不应被静默编辑 | 1 | applied=0，rejected=1，no_op=true | INSUFFICIENT_PAGES |
+示例夹具 1p（`edits` 为空）不创建编辑版本：version=1，edits_requested=0，edits_applied=0，edits_rejected=0，limits=STARTING_DECK_IMPORT_ONLY，status=ok。
 
-1 页 case 结果：status=partial，page_count=1，edits_requested=1，edits_applied=0，edits_rejected=1，limits=INSUFFICIENT_PAGES,NO_OP。
+自测中不写 `apply_edits`、edits 为 retitle 第 2 页（越界）：默认进入编辑并拒绝，applied=0，rejected=1，reason=PAGE_NOT_FOUND，edit_apply.no_op=true，version=1，failures/limits 记 EDIT_OPS_REJECTED，status=ok。

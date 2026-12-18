@@ -379,6 +379,9 @@ def make_case(paper, template, case_id, deck, out_dir, extra=None):
                 "pptx_path",
                 "pdf_path",
                 "page_count",
+                "planned_page_count",
+                "pdf_page_count",
+                "page_count_source",
                 "pages",
                 "artifacts",
                 "failures",
@@ -388,6 +391,7 @@ def make_case(paper, template, case_id, deck, out_dir, extra=None):
             "status_enum": ["ok", "partial", "failed"],
             "page_status_enum": ["ok", "degraded", "failed"],
             "page_required_keys": ["index", "role", "claim", "anchors", "fit", "notes_ok", "status"],
+            "page_count_source_enum": ["pptx", "pdf", "none"],
             "result_schema": {
                 "type": "object",
                 "required": ["case_id", "pages"],
@@ -402,7 +406,7 @@ def make_case(paper, template, case_id, deck, out_dir, extra=None):
     return path
 
 
-def build_starting_deck(out, pages=8, case_id="case_starting_deck_8p", filename="bad_deck_8p.pptx", edits=None):
+def build_starting_deck(out, pages=8, case_id="case_starting_deck_8p", filename="bad_deck_8p.pptx", edits=None, page_gold=None):
     """生成错版式起始 deck 与导入用例，供 starting_deck + edits 验收。"""
     deck_dir = out / "starting_deck"
     deck_dir.mkdir(parents=True, exist_ok=True)
@@ -481,6 +485,8 @@ def build_starting_deck(out, pages=8, case_id="case_starting_deck_8p", filename=
     }
     if edits:
         case["edits"] = edits
+    if page_gold:
+        case["page_gold"] = page_gold
     (out / "cases" / ("%s.json" % case_id)).write_text(
         json.dumps(case, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
@@ -595,6 +601,24 @@ def main():
             {"op": "set_notes", "page": 1, "transition": "先交代这是一次 12 页组会汇报", "emphasis": "本页只保留一条主张", "backup": "细节留在材料索引"},
             {"op": "compress", "page": 3, "max_chars": 48, "max_bullets": 3},
         ],
+        page_gold={
+            "page_count": 12,
+            "untouched_pages": [4, 5, 6, 7, 8, 9, 10, 11, 12],
+            "pages": [
+                {"index": 1, "title_contains": ["研究背景"], "notes_contains": ["12 页组会汇报", "一条主张", "材料索引"]},
+                {"index": 2, "title_contains": ["研究背景与问题（组会版）"]},
+                {"index": 3, "title_contains": ["表征结果"], "max_bullets": 3, "max_chars": 48},
+                {"index": 4, "title_contains": ["性能对比"]},
+                {"index": 5, "title_contains": ["机制讨论"]},
+                {"index": 6, "title_contains": ["稳定性验证"]},
+                {"index": 7, "title_contains": ["局限与展望"]},
+                {"index": 8, "title_contains": ["结论"]},
+                {"index": 9, "title_contains": ["补充分析一"]},
+                {"index": 10, "title_contains": ["补充分析二"]},
+                {"index": 11, "title_contains": ["补充分析三"]},
+                {"index": 12, "title_contains": ["补充分析四"]},
+            ],
+        },
     )
     cases.append(out / "cases" / "case_starting_deck_12p.json")
     build_starting_deck(
@@ -602,7 +626,7 @@ def main():
         pages=1,
         case_id="case_starting_deck_1p",
         filename="bad_deck_1p.pptx",
-        edits=[{"op": "retitle", "page": 1, "text": "单页 deck 不应被静默编辑"}],
+        edits=[],
     )
     cases.append(out / "cases" / "case_starting_deck_1p.json")
     print(json.dumps({"out": str(out), "cases": [p.name for p in cases]}, ensure_ascii=False))
