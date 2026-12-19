@@ -5,7 +5,7 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 # academic-deck-editor
 
-包体：v0.7.8，48 个文本文件（合规以 `scripts/compliance_check.py` 实测为准）。`gain_report.json` 为手工编辑基线 vs 技能汇总，显式标 non-agent，不冒充双 Agent 增益。
+包体：v0.7.9，49 个文本文件（合规以 `compliance_check.py` 实测为准）。`gain_report.json` 标 non-agent，不冒充双 Agent 增益；独立复核 `selftest/independent_assertions.py`。
 
 ## 适用与输入
 
@@ -35,4 +35,4 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 ## 自查
 
-`python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest`（夹具缺失自动生成；失败返回非零）。覆盖 5 类场景主用例、页数上限、加密/无文字 PDF 哨兵、1p/12p 导入与越界拒绝、回退与哈希链、页数偏差 guard、隔离与 trace、NL 9 指令、图表四件套、页金标准、手工基线对照、确定性、扩展边界（PDF_NO_TEXT、stub 渲染器降级、单页样式 diff 指纹、上下标观测、合并表 TABLE_UNSUPPORTED）。`python scripts/compliance_check.py --root .` 查文件数/单文件/总量/SKILL 体积/符号链接/凭证/二进制（`_fixtures`、`_run` 自动排除）。
+`python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest`（夹具缺失自动生成；失败返回非零）。覆盖 5 类场景主用例、页数上限、加密/无文字 PDF 哨兵、1p/12p 导入与越界拒绝、回退与哈希链、页数偏差 guard、隔离与 trace、NL 9 指令、图表四件套、页金标准、手工基线对照、确定性、扩展边界（PDF_NO_TEXT、stub 降级、样式 diff 指纹、上下标、TABLE_UNSUPPORTED）与 8 类失败分支（含 MASTER_MODIFIED、非目标 shape 改动、HISTORY_PARENT_MISMATCH、POPPLER_MISSING、LIBREOFFICE_MISSING）；独立复核 `python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep`（10 项）。`python scripts/compliance_check.py --root .` 查文件数/单文件/总量/SKILL 体积/符号链接/凭证/二进制（`_fixtures`、`_run` 自动排除）。

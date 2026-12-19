@@ -63,9 +63,18 @@ def verify(work, pptx_path, pdf_path):
     facts = pptx_facts(pptx_path)
     ok, method, attempts = pdf_export.export_chain(Path(pptx_path).resolve(), Path(pdf_path).resolve())
     if not ok or not Path(pdf_path).exists():
+        deps = pdf_export.dependency_status()
+        dep_failures = []
+        if not deps["libreoffice"]["available"]:
+            dep_failures.append("LIBREOFFICE_MISSING")
+        if not deps["poppler"]["available"]:
+            dep_failures.append("POPPLER_MISSING")
         report = {
             "ok": False,
             "reason": "NO_RENDERER:%s" % method,
+            "failure_code": dep_failures[0] if dep_failures else "NO_RENDERER",
+            "dependency_failures": dep_failures,
+            "dependencies": deps,
             "pages": 0,
             "renderer_is_stub": False,
             "real_renderer": False,
@@ -146,16 +155,45 @@ def verify(work, pptx_path, pdf_path):
         str(method).startswith("office-renderer(fake_stub")
         or env.get("renderer_is_stub")
     )
+    deps = pdf_export.dependency_status()
+    dep_failures = []
+    if not deps["poppler"]["available"]:
+        dep_failures.append("POPPLER_MISSING")
+    if not deps["libreoffice"]["available"] and str(method).startswith(("libreoffice", "soffice")):
+        dep_failures.append("LIBREOFFICE_MISSING")
     preview_path = work / "preview.png"
-    preview_ok = False if renderer_is_stub else pdf_export.render_preview(pdf_path, preview_path)
+    preview_ok = False if (renderer_is_stub or dep_failures) else pdf_export.render_preview(pdf_path, preview_path)
+    if dep_failures:
+        try:
+            Path(pdf_path).unlink()
+        except Exception:
+            pass
+        try:
+            preview_path.unlink()
+        except Exception:
+            pass
+        preview_ok = False
     report = {
-        "ok": False if renderer_is_stub else all(checks.values()),
-        "reason": "RENDERER_STUB_UNVERIFIED" if renderer_is_stub else None,
+        "ok": False if (renderer_is_stub or dep_failures) else all(checks.values()),
+        "reason": (
+            "RENDERER_STUB_UNVERIFIED" if renderer_is_stub else
+            (dep_failures[0] if dep_failures else None)
+        ),
+        "failure_code": (
+            "RENDERER_STUB_UNVERIFIED" if renderer_is_stub else
+            (dep_failures[0] if dep_failures else None)
+        ),
+        "dependency_failures": dep_failures,
+        "dependencies": deps,
+        "renderer_produced_pdf": True,
         "method": method,
         "pages": doc.page_count,
         "renderer_is_stub": renderer_is_stub,
         "real_renderer": not renderer_is_stub,
-        "verification_level": "stub_unverified" if renderer_is_stub else "real_render",
+        "verification_level": (
+            "stub_unverified" if renderer_is_stub else
+            ("dependency_missing" if dep_failures else "real_render")
+        ),
         "checks": checks,
         "fonts_expected": facts["fonts"],
         "fonts_in_pdf": sorted(normalized),
@@ -167,7 +205,7 @@ def verify(work, pptx_path, pdf_path):
         "background_images_per_page": bg,
         "overflow_pages": sorted({b["page"] for b in bounds_bad}),
         "bounds_violations": bounds_bad,
-        "pdf_sha256": common.sha256_file(pdf_path),
+        "pdf_sha256": None if dep_failures else common.sha256_file(pdf_path),
         "preview_png": str(preview_path) if preview_ok else None,
         "preview_ok": preview_ok,
         "environment": env,

@@ -331,6 +331,19 @@ def _translate_to_en(text):
 def apply_ops(work, ops, pptx_path=None, per_op=False):
     work = Path(work)
     pptx_path = Path(pptx_path) if pptx_path else work / "deck.pptx"
+    verification = deck_state.verify(pptx_path, work)
+    if not verification.get("ok"):
+        code = verification.get("failure_code") or "MASTER_MODIFIED"
+        history = deck_state.load_history(work)
+        current = len(history.get("versions", [])) or 1
+        return {
+            "applied": [],
+            "rejected": [{"op": "*", "reason": code, "detail": verification.get("failure")}],
+            "failure_code": code,
+            "version": current,
+            "shapes_touched": 0,
+            "no_op": True,
+        }
     plan = common.read_json(work / "page_plan.json")
     index = common.read_json(work / "paper_index.json")
     allowed = common.citation_numbers(index)

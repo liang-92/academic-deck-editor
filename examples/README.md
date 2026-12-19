@@ -47,14 +47,19 @@ $ python scripts/baseline_compare.py --case examples/case_exp.json --work exampl
 
 ```text
 $ python selftest/failure_branches.py --work examples/_run/12p --out examples/_run/failure_branches
-{"out": ".../failure_branches.json", "cases": 3, "pass": true}
+{"out": ".../failure_branches.json", "cases": 8, "pass": true}
 ```
 
-| 分支 | 降级结果 |
+| 分支 | 降级/拒绝结果 |
 |---|---|
 | 找不到标题形状 | 拒绝改写并保留原页，不新建标题占位符（`TITLE_SHAPE_MISSING`） |
 | 正文占位符为空 | 保留空占位符，另插 `T_body_fallback` 文本框写入压缩结果（`TEXTBOX_INSERTED`） |
 | 字体缺失 | 保留模板声明字体并记录 `available=false`/`fallback_reason`，度量用已装字体，不硬改模板字体 |
+| 母版 bytes 被改 | `MASTER_MODIFIED` 拒绝，目标 deck SHA256 前后一致 |
+| 非目标 shape 被改 | `UNEXPECTED_SHAPE_BYTES_CHANGE` 拒绝，非目标 shape 字节不变 |
+| 历史 parent 错误 | `HISTORY_PARENT_MISMATCH` 拒绝，不改写历史链 |
+| 缺 Poppler | 受控 PATH/stub 触发 `POPPLER_MISSING`，清空 PDF 产物 |
+| 缺 LibreOffice | 受控 PATH/stub 触发 `LIBREOFFICE_MISSING`，清空导出产物 |
 
 ## 自测
 
@@ -64,7 +69,7 @@ $ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_
 {"passed": 17, "failed": 0, "determinism": true}
 ```
 
-若 `selftest/_fixtures` 不存在，`run_selftest.py` 会自动调用 `make_fixtures.py --out <fixtures>` 补齐夹具（报告 `fixtures.generated=true`）；生成失败输出 `FIXTURES_MISSING` / `FIXTURES_GENERATE_FAILED` / `FIXTURES_INCOMPLETE` 的 JSON 并返回 1。自测断言顶层 `page_count_source=="pptx"` 且等于实际最终 PPTX 页数，`planned_page_count` 与 `pdf_page_count` 分列；页数偏差时 `page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、记 `PAGE_COUNT_MISMATCH`、主状态保持 ok；合成计划 8/成稿 7 记 `PAGE_COUNT_PLAN_VARIANCE`。自测另覆盖真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位成功且四项全真）、页级金标准正反例与手工编辑基线对照。失败分支复跑：`python selftest/failure_branches.py --work <12p work> --out selftest/_run/failure_branches`，输出 `{"cases": 3, "pass": true}`。
+若 `selftest/_fixtures` 不存在，`run_selftest.py` 会自动调用 `make_fixtures.py --out <fixtures>` 补齐夹具（报告 `fixtures.generated=true`）；生成失败输出 `FIXTURES_MISSING` / `FIXTURES_GENERATE_FAILED` / `FIXTURES_INCOMPLETE` 的 JSON 并返回 1。自测断言顶层 `page_count_source=="pptx"` 且等于实际最终 PPTX 页数，`planned_page_count` 与 `pdf_page_count` 分列；页数偏差时 `page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、记 `PAGE_COUNT_MISMATCH`、主状态保持 ok；合成计划 8/成稿 7 记 `PAGE_COUNT_PLAN_VARIANCE`。自测另覆盖真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位成功且四项全真）、页级金标准正反例与手工编辑基线对照。失败分支复跑：`python selftest/failure_branches.py --work <12p work> --out selftest/_run/failure_branches`，输出 8 类全 pass；独立复核 `python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep`，输出 `passed=10, failed=0`。
 
 ## 合规复跑
 

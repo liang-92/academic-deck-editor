@@ -1,5 +1,5 @@
 {
-  "case_id": "evidence_v0.7.8",
+  "case_id": "evidence_v0.7.9",
   "main_case_12p": {
     "status": "ok",
     "page_count": 12,
@@ -197,43 +197,82 @@
   "failure_branches": [
     {
       "case": "TITLE_SHAPE_MISSING",
-      "command": "edit_page.py --ops ops_title_missing.json",
-      "degraded": "拒绝改写并保留原页，不新建标题占位符",
-      "pass": true,
-      "rejected": [
-        {
-          "op": "retitle",
-          "page": 2,
-          "reason": "TITLE_SHAPE_MISSING"
-        }
-      ]
+      "pass": true
     },
     {
-      "applied": [
-        {
-          "bullets": 3,
-          "element": "正文",
-          "fallback": "TEXTBOX_INSERTED",
-          "instruction": "把第 2 页压缩到 40 字、最多 3 条",
-          "op": "compress",
-          "page": 2
-        }
-      ],
       "case": "BODY_PLACEHOLDER_EMPTY",
-      "command": "edit_page.py --ops ops_body_empty.json",
-      "degraded": "空占位符保留，另插 T_body_fallback 文本框写入压缩结果",
-      "pass": true,
-      "rejected": []
+      "pass": true
     },
     {
-      "available": false,
       "case": "FONT_NOT_INSTALLED",
-      "chosen": "NoSuchFont-CJK",
-      "command": "starting_deck.py --case font_missing_branch.json",
-      "degraded": "保留模板声明字体，记录缺失并改用已装字体度量，不硬改模板字体",
-      "fallback_reason": "FONT_NOT_INSTALLED:NoSuchFont-CJK;keep_template_font;measure_with:Microsoft YaHei",
+      "pass": true
+    },
+    {
+      "case": "MASTER_BYTES_MODIFIED",
       "pass": true,
-      "requested": "NoSuchFont-CJK"
+      "result_status": "partial",
+      "result_failure_codes": [
+        "MASTER_MODIFIED"
+      ],
+      "sha_unchanged_on_edit_reject": true,
+      "sha_unchanged_on_verify": true,
+      "deck_sha256_before": "02e72e7839f704d7b835b3467a624d8623e5e7e40364fc15e09f6cf657232c22",
+      "deck_sha256_after_result": "02e72e7839f704d7b835b3467a624d8623e5e7e40364fc15e09f6cf657232c22",
+      "deck_sha256_after_edit_reject": "02e72e7839f704d7b835b3467a624d8623e5e7e40364fc15e09f6cf657232c22"
+    },
+    {
+      "case": "NON_TARGET_SHAPE_CHANGED",
+      "pass": true,
+      "result_status": "partial",
+      "result_failure_codes": [
+        "EDIT_TRACE_FAILED"
+      ],
+      "failure_whys": [
+        "UNEXPECTED_SHAPE_BYTES_CHANGE",
+        "UNEXPECTED_SHAPE_CHANGE"
+      ],
+      "shape_bytes_unchanged_ok": false,
+      "shape_isolation_ok": false,
+      "deck_sha256_before": "6459f4fbc6cf9ea912245347931b363b996f3d5b74efec44dbf592a5c848dfa9",
+      "deck_sha256_after_result": "6459f4fbc6cf9ea912245347931b363b996f3d5b74efec44dbf592a5c848dfa9",
+      "deck_sha256_after_trace": "6459f4fbc6cf9ea912245347931b363b996f3d5b74efec44dbf592a5c848dfa9"
+    },
+    {
+      "case": "HISTORY_PARENT_MISMATCH",
+      "pass": true,
+      "result_status": "partial",
+      "result_failure_codes": [
+        "HISTORY_PARENT_MISMATCH"
+      ],
+      "history_chain_ok": false,
+      "deck_sha256_before": "89d011906cb620acc13eb889327f1f258b89914f5b7d48a0078c945b8efd974d",
+      "deck_sha256_after": "89d011906cb620acc13eb889327f1f258b89914f5b7d48a0078c945b8efd974d"
+    },
+    {
+      "case": "POPPLER_MISSING",
+      "pass": true,
+      "verify_failure_code": "POPPLER_MISSING",
+      "result_status": "partial",
+      "result_failure_codes": [
+        "EXPORT_VERIFY_FAILED",
+        "PAGE_COUNT_MISMATCH",
+        "POPPLER_MISSING"
+      ],
+      "deck_sha256_before": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287",
+      "deck_sha256_after": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287"
+    },
+    {
+      "case": "LIBREOFFICE_MISSING",
+      "pass": true,
+      "verify_failure_code": "LIBREOFFICE_MISSING",
+      "result_status": "partial",
+      "result_failure_codes": [
+        "EXPORT_VERIFY_FAILED",
+        "LIBREOFFICE_MISSING",
+        "PAGE_COUNT_MISMATCH"
+      ],
+      "deck_sha256_before": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287",
+      "deck_sha256_after": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287"
     }
   ],
   "page_count_mismatch": {
@@ -256,5 +295,86 @@
     "passed": 16,
     "failed": 0,
     "determinism": true
+  },
+  "independent_assertions": {
+    "passed": 10,
+    "failed": 0,
+    "elapsed_seconds": 17.58,
+    "entry": "selftest/independent_assertions.py",
+    "assertions": [
+      {
+        "id": "fixtures_available",
+        "pass": true
+      },
+      {
+        "id": "base_pipeline_rc",
+        "pass": true
+      },
+      {
+        "id": "positive_explicit_edits_no_regression",
+        "pass": true
+      },
+      {
+        "id": "independent_shape_bytes_isolation",
+        "pass": true
+      },
+      {
+        "id": "failure_branches_all_eight_structured",
+        "pass": true
+      },
+      {
+        "id": "negative_master_bytes_modified",
+        "pass": true
+      },
+      {
+        "id": "negative_non_target_shape_changed",
+        "pass": true
+      },
+      {
+        "id": "negative_history_parent_wrong",
+        "pass": true
+      },
+      {
+        "id": "negative_poppler_missing",
+        "pass": true
+      },
+      {
+        "id": "negative_libreoffice_missing",
+        "pass": true
+      }
+    ]
+  },
+  "evidence_index": {
+    "version": "v0.7.9",
+    "package_internal": true,
+    "note": "不引用包外 evidence 目录；证据由包内入口在当前 --out 运行目录生成，以下为生成脚本与验证入口的 SHA256。",
+    "commands": [
+      "python selftest/make_fixtures.py --out selftest/_fixtures",
+      "python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest",
+      "python selftest/failure_branches.py --work selftest/_run/selftest_12p --out selftest/_run/failure_branches",
+      "python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep",
+      "python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run --exclude examples/_fixtures --exclude examples/_run"
+    ],
+    "outputs": [
+      "test_report.json",
+      "failure_branches.json",
+      "independent_assertions.json",
+      "compliance.json"
+    ],
+    "key_file_sha256": {
+      "SKILL.md": "a17781732833b1585291111d0a5352e249af1a79aefddc6ea33d3f5f8e5a4016",
+      "selftest/run_selftest.py": "3b4c9649c8a4cd757741908f8f41b1bcbdf26254cdb421be1f8d15b2a552baef",
+      "selftest/failure_branches.py": "bb68c55e2d8ebac566ab4fb7f24afb4c149522315654f4fb32118efa7f5bb355",
+      "selftest/independent_assertions.py": "b65850f26e90161146e87b89b66606edbcd8d3a394d21f81f5e1ba3c8bf1eab5",
+      "scripts/deck_state.py": "63de813fc8d8d55916817a49993632643f4a9e52a1c4ea28c0a080a6e783e4b0",
+      "scripts/edit_page.py": "051d86de3cf800187db04d3e86a1b36367222730764eb7cee4cd2cd5f242e49e",
+      "scripts/pdf_export.py": "f4883cf0c915c7b064b504d0405bd18116f8f8cd8293521843c39455e720388d",
+      "scripts/export_verify.py": "e792626b3ef20def2569551ccd9cd0c3d12b728c987d81ffab7cd2270c34cb34",
+      "scripts/make_result.py": "90afa4d19fa733d31d42b8457366bb7aac419b11484cc6d3c103b53747309563",
+      "scripts/trace_check.py": "3665775ea21270d896beb0be917b49b98610c45026383be5c4e8077c3cda7385"
+    },
+    "superseded_versions": [
+      "v0.7.8"
+    ]
   }
 }

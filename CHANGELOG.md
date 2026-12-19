@@ -1,3 +1,12 @@
+## v1.13.0 / 提交包 v0.7.9（5 类破损负例、独立复核入口与当前证据索引）
+
+包体：49 个文本文件（以包内 `compliance_check.py` 实测为准）。
+
+- 5 类破损输入负例：母版 bytes 被改（`MASTER_MODIFIED` 拒绝）、非目标 shape 被改（`UNEXPECTED_SHAPE_BYTES_CHANGE`/`EDIT_TRACE_FAILED`）、历史 parent 错误（`HISTORY_PARENT_MISMATCH` 拒绝）、缺 Poppler（`POPPLER_MISSING`）、缺 LibreOffice（`LIBREOFFICE_MISSING`）；受控 `DECK_TOOL_PATH` + `DECK_DISABLE_SYSTEM_FALLBACKS=1` 触发，不靠宿主机恰好缺工具；拒绝前后目标 deck SHA256 一致、非目标 shape 字节不变。
+- `selftest/failure_branches.py` 扩至 8 类；新增 `selftest/independent_assertions.py`（不 import 生成器，10 项断言，含 8 类失败分支），输出逐项结果与 `independent_assertions.json`。
+- 文档与证据：README/SUBMISSION/SKILL/innovation/references/examples 同步 v0.7.9、49 文件、8 类分支与独立复核入口；`examples/result_evidence.json` 更新为 `evidence_v0.7.9` 并含 `evidence_index` 关键脚本 SHA256 与包内复核命令，清理 `evidence/v079_v078` 包外路径。
+- 增益口径：`gain_report.json` 保持 `mode="starting_deck_manual_edit_baseline"`、`arm="non-agent"`、`real_agent_arm=false`、`measured_gain=0.0`。
+
 ## v1.12.0 / 提交包 v0.7.8（状态一致性与边界显式化；独立断言与 non-agent 增益声明）
 
 包体：48 个文本文件（以包根 `compliance_check.py` 实测为准）。
@@ -7,7 +16,7 @@
 - 上下标与样式：`material_index.py` 观测 `<sub>/<sup>` 记 `scripts` 列表与 `SUPERSCRIPT_SUBSCRIPT_FLATTENED_TO_TEXT:<n>` 限制；`edit_page.py` 改写时若段落含上下标 run 且文本变化记 `SUPERSCRIPT_SUBSCRIPT_FLATTENED`，全同文本保留原 run。`deck_state.py` 快照新增字体、字号、粗斜体、颜色、对齐、段距、边框、填充与上下标基线指纹；`page_diff.py` 输出 `style` 指纹 delta 并验证非目标页结构/XML 字节不变。
 - 渲染器边界：`export_verify.py` 检测 `fake_office_renderer` 桩，`renderer_is_stub=true`、`RENDERER_STUB_UNVERIFIED`、`verification_level=stub_unverified`，不生成 preview；`make_result.py` 对 stub 或未验证 PDF 不记真实渲染证明，有效稿降 `partial` 并写 `NO_REAL_RENDERER`。
 - 契约守卫：`contract_guard.py` 与 A 同步为 required_fields 存在且非 null、字段类型（bool 拒绝整数）、`not_generated` 哨兵语义、`source=none` 必须哨兵+0 页、`artifacts` 仅允许真实存在文件、失败出口 limits 必含 `no_deck_generated:<CODE>`。
-- 证据与增益：新增不 import 生成器的独立断言集；`gain_report.json` 显式标 `arm="non-agent"`/`real_agent_arm=false`，说明增益 0 因缺真实双 Agent 臂；新增 `github_research.md` 记录公开项目结构对照（只学结构与思路，不复制代码/文字或分数）。
+- 证据与增益：新增不 import 生成器的独立断言集；`gain_report.json` 显式标 `arm="non-agent"`/`real_agent_arm=false`，说明增益 0 因缺真实双 Agent 臂；公开项目结构对照结论记录在交付报告（未额外增加文件以免突破 50 文件上限）。
 - 文档与版本：`SKILL.md` 压至 7256 B（≤7500 B），README/SUBMISSION/USAGE/LIMITS/references/examples 同步 v0.7.8；自测扩至 17 组（新增无文本 PDF、stub、样式 diff、上下标、合并表），`passed=17, failed=0, determinism=true`。
 
 ## v1.11.0 / 提交包 v0.7.7（最终复核修复：master 闭包、整页压缩预算、整页翻译、短表与数字覆盖）

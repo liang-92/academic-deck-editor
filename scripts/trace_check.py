@@ -95,6 +95,21 @@ def changed_shapes(pa, pb):
     return {name for name in set(a) | set(b) if a.get(name) != b.get(name)}
 
 
+def changed_shape_bytes(pa, pb):
+    """按 shape XML/图片字节指纹比对非目标形状字节是否保持不变。"""
+    def table(page):
+        out = {}
+        for s in (page or {}).get("shapes", []):
+            digest = s.get("shape_sha256")
+            if not digest:
+                digest = common.sha256_json({"xml_sha256": s.get("xml_sha256"), "image_sha256": s.get("image_sha256"), "shape": s})
+            out[s["name"]] = digest
+        return out
+
+    a, b = table(pa), table(pb)
+    return {name for name in set(a) | set(b) if a.get(name) != b.get(name)}
+
+
 def check(work):
     work = Path(work)
     history = common.read_json(work / "history.json")
@@ -146,17 +161,47 @@ def check(work):
         isolation_failures.extend(extra_failures)
         isolation_checked_pages += covered
         failures.extend(extra_failures)
+        bytes_changed = {}
+        for idx in sorted(set(pa) | set(pb)):
+            names = sorted(changed_shape_bytes(pa.get(idx), pb.get(idx)))
+            if names:
+                bytes_changed[idx] = names
+        by_target = {}
+        for op in ops:
+            if op.get("page") is not None and op.get("op") not in ("move_page", "reorder", "delete_page"):
+                by_target.setdefault(int(op["page"]), []).append(op.get("op"))
+        unexpected_bytes = {}
+        for idx, names in bytes_changed.items():
+            kinds = by_target.get(idx) or []
+            allowed_names = {n for n in names if any(_shape_allowed(k, n) for k in kinds)}
+            extra = sorted(set(names) - allowed_names)
+            if extra:
+                unexpected_bytes[idx] = extra
+        row["shape_bytes_changed"] = bytes_changed
+        row["shape_bytes_unchanged_ok"] = not unexpected_bytes
+        if unexpected_bytes:
+            failure = {
+                "version": entry["version"],
+                "why": "UNEXPECTED_SHAPE_BYTES_CHANGE",
+                "unexpected_bytes": unexpected_bytes,
+                "target_pages": targets,
+            }
+            isolation_failures.append(failure)
+            failures.append(failure)
         rows.append(row)
     report = {
         "versions": len(versions),
         "checked": len(rows),
         "ok": not failures,
         "shape_isolation_ok": not isolation_failures,
+        "shape_bytes_unchanged_ok": not any(
+            f.get("why") == "UNEXPECTED_SHAPE_BYTES_CHANGE" for f in isolation_failures
+        ),
         "shape_isolation_checked_pages": isolation_checked_pages,
         "failures": failures,
         "isolation_failures": isolation_failures,
         "rows": rows,
-        "definition": "每条编辑指令必须能落到具体页与具体元素：真实改动页 == 记录的 target_pages，改动元素与指令类型相符，且目标页只改目标形状（额外形状变更记 UNEXPECTED_SHAPE_CHANGE）",
+        "definition": "每条编辑指令必须能落到具体页与具体元素：真实改动页 == 记录的 target_pages，改动元素与指令类型相符，目标页只改目标形状，且非目标 shape 字节指纹不变（额外形状变更记 UNEXPECTED_SHAPE_CHANGE / UNEXPECTED_SHAPE_BYTES_CHANGE）",
     }
     write_json(work / "trace_report.json", report)
     return report

@@ -1,8 +1,8 @@
 # SUBMISSION（题 B：academic-deck-editor）
 
-版本：v0.7.8
+版本：v0.7.9
 
-包体：48 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑实测对照。
+包体：49 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑实测对照（`arm=non-agent`、`real_agent_arm=false`、`measured_gain=0.0`）。
 
 ## 好任务
 
@@ -14,7 +14,7 @@ academic-deck-editor 把改稿拆成可检验的闭环：材料索引/场景骨�
 
 ## 好效果
 
-12 页 `starting_deck` 主用例实测：`status=ok`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diffs` 显示 `diff_v1_v2.json` 变化页 `[1,2,3]`、`pass=true`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`edit_trace` 形状级隔离通过（页 1 只改备注、页 2 只改 `T_title`、页 3 只改 `T_body`）；`page_gold` 38 项全过；导出四查（页数/字体/图片/边界）全 true。显式 `apply_edits=true` 兼容通过；移除 `apply_edits` 字段后同一 12 页用例仍默认执行 edits（3/3、version=2、`edit_log` 3 行、`page_diff` 12→12、`status=ok`）；`edits=[]` 时只导入，`status=ok`、version=1、`STARTING_DECK_IMPORT_ONLY`。1 页 deck 空 edits 导入 `status=ok`；未写 `apply_edits` 的越界编辑默认执行被拒，只记 `EDIT_OPS_REJECTED`、`status` 仍 ok。自测 17/17、失败分支 3/3。根 `gain_report.json` 记录手工编辑基线 vs 技能对照：版本快照 0→2、history 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→38 且通过率 1.0→1.0、导出四查 1.0→1.0。
+12 页 `starting_deck` 主用例实测：`status=ok`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diffs` 显示 `diff_v1_v2.json` 变化页 `[1,2,3]`、`pass=true`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`edit_trace` 形状级隔离通过（页 1 只改备注、页 2 只改 `T_title`、页 3 只改 `T_body`）；`page_gold` 38 项全过；导出四查（页数/字体/图片/边界）全 true。显式 `apply_edits=true` 兼容通过；移除 `apply_edits` 字段后同一 12 页用例仍默认执行 edits（3/3、version=2、`edit_log` 3 行、`page_diff` 12→12、`status=ok`）；`edits=[]` 时只导入，`status=ok`、version=1、`STARTING_DECK_IMPORT_ONLY`。1 页 deck 空 edits 导入 `status=ok`；未写 `apply_edits` 的越界编辑默认执行被拒，只记 `EDIT_OPS_REJECTED`、`status` 仍 ok。自测 17/17、失败分支 8/8（含 5 类破损负例：母版 bytes 被改、非目标 shape 被改、历史 parent 错误、缺 Poppler、缺 LibreOffice）、独立复核 10/10。根 `gain_report.json` 记录手工编辑基线 vs 技能对照：版本快照 0→2、history 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→38 且通过率 1.0→1.0、导出四查 1.0→1.0。
 
 ## 一、这是什么
 
@@ -44,11 +44,11 @@ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_ru
 
 页数来源语义：顶层 `page_count` 取最终成稿实际页数（有 PPTX 时等于实际幻灯片数，仅 PDF 时取 PDF 页数，无有效输出为 0），`page_count_source ∈ {"pptx","pdf","none"}`；`planned_page_count` 单列计划页数，`pdf_page_count` 单列最终 PDF 实际页数（未导出或失败出口写整数 `0`；`pptx_path/pdf_path` 未生成写 `"not_generated"` 哨兵）。计划与最终不同记 `PAGE_COUNT_PLAN_VARIANCE`，最终与 PDF 不一致记 `PAGE_COUNT_MISMATCH` 到 failures/limits，不改主状态。`contract_guard.py` 校验来源枚举、`page_count==len(pages)`、`pptx` 来源等于 PPTX 实际页数、`pdf` 来源等于 `pdf_page_count`、无输出时 `none/0`。
 
-自测：`{"passed": 17, "failed": 0, "determinism": true}`；含 12p 未写 `apply_edits` 默认执行 3/3 与显式 `apply_edits=true` 兼容、4p 3 条编辑及文本框 fallback、空 edits 只导入、1p 越界编辑默认执行被拒不改主状态、页数核对（计划 6 页、成稿 6 页、PDF 7 页 → `status=ok` + `PAGE_COUNT_MISMATCH`，`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`page_count_source="pptx"`；合成计划 8 页、成稿 7 页 → `PAGE_COUNT_PLAN_VARIANCE`）、真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位插入成功且四项检查全真/编号唯一/引用/图注）、页级金标准正反例、手工编辑基线对照与重复运行一致性。
+自测：`{"passed": 17, "failed": 0, "determinism": true}`；含 12p 未写 `apply_edits` 默认执行 3/3 与显式 `apply_edits=true` 兼容、4p 3 条编辑及文本框 fallback、空 edits 只导入、1p 越界编辑默认执行被拒不改主状态、页数核对（计划 6 页、成稿 6 页、PDF 7 页 → `status=ok` + `PAGE_COUNT_MISMATCH`，`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`page_count_source="pptx"`；合成计划 8 页、成稿 7 页 → `PAGE_COUNT_PLAN_VARIANCE`）、真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位插入成功且四项检查全真/编号唯一/引用/图注）、页级金标准正反例、手工编辑基线对照与重复运行一致性。失败分支 8 类：前 3 类为 `TITLE_SHAPE_MISSING`/`BODY_PLACEHOLDER_EMPTY`/`FONT_NOT_INSTALLED`，新增 `MASTER_BYTES_MODIFIED`（改 slideMaster 字节，`MASTER_MODIFIED` 拒绝且目标 deck SHA256 前后一致）、`NON_TARGET_SHAPE_CHANGED`（改非目标页形状，`UNEXPECTED_SHAPE_BYTES_CHANGE` 拒绝，非目标 shape 字节不变）、`HISTORY_PARENT_MISMATCH`（坏历史 parent，`HISTORY_PARENT_MISMATCH` 拒绝）、`POPPLER_MISSING`/`LIBREOFFICE_MISSING`（经 `DECK_TOOL_PATH` 与 `DECK_DISABLE_SYSTEM_FALLBACKS=1` 受控 stub/空目录触发，返回 `POPPLER_MISSING`/`LIBREOFFICE_MISSING` 并清空产物）。独立复核入口 `python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep` 不 import 生成器，10/10 断言通过。
 
 ## 四、使用增益（基线 vs 技能，同一把尺子）
 
-基线是“手工编辑基线”：载入同一 `starting_deck` 后按页朴素改写标题/备注/正文并直接导出，不保形状隔离、不写版本快照与 edit_log、无真实回退、无页级金标准校验；技能侧走 `edit_page + deck_state + export_verify` 完整链路，两边同一 `export_verify` 四查。这是可复现的手工编辑对照，不是同一 LLM 提示词开关；本机没有模型接口，不伪造同提示词输出。
+基线是“手工编辑基线”：载入同一 `starting_deck` 后按页朴素改写标题/备注/正文并直接导出，不保形状隔离、不写版本快照与 edit_log、无真实回退、无页级金标准校验；技能侧走 `edit_page + deck_state + export_verify` 完整链路，两边同一 `export_verify` 四查。这是可复现的手工编辑对照，不是同一 LLM 提示词开关；本机没有模型接口，不伪造同提示词输出。`gain_report.json` 显式记 `mode="starting_deck_manual_edit_baseline"`、`method.arm="non-agent"`、`real_agent_arm=false`、`agent_gain_status.measured_gain=0.0`；真实同模型同权限双 Agent 臂仍未验证。
 
 | 指标（主用例实测） | 手工基线 | 技能 | 说明 |
 | --- | --- | --- | --- |
@@ -89,9 +89,10 @@ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_ru
 python scripts/baseline_compare.py --case examples/case_exp.json --work examples/_run/12p
 python scripts/run_pipeline.py --case examples/_fixtures/cases/case_starting_deck_1p.json --work examples/_run/1p
 python selftest/failure_branches.py --work examples/_run/12p --out examples/_run/failure_branches
+python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep
 python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run --exclude examples/_fixtures --exclude examples/_run
 ```
 
-`selftest/_fixtures` 缺失时直接运行 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` 也会自动调用 `make_fixtures.py` 生成夹具，不再报 `FileNotFoundError`；生成器不可用或失败时输出 `FIXTURES_*` JSON 错误并返回 1。干净解压单步复跑为 `{"passed": 17, "failed": 0, "determinism": true}`，`failure_branches.py` 为 `{"cases": 3, "pass": true}`。
+`selftest/_fixtures` 缺失时直接运行 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` 也会自动调用 `make_fixtures.py` 生成夹具，不再报 `FileNotFoundError`；生成器不可用或失败时输出 `FIXTURES_*` JSON 错误并返回 1。干净解压单步复跑为 `{"passed": 17, "failed": 0, "determinism": true}`，`failure_branches.py` 为 8 类全 pass（`failure_branches.json` 为 8 元素列表）；`independent_assertions.py` 输出 `passed=10, failed=0` 与 `independent_assertions.json`。当前新版本证据索引与文件哈希记录在 `examples/result_evidence.json`（`case_id=evidence_v0.7.9`，含 `evidence_index` 的包内脚本 SHA256 与验证命令），不依赖包外 evidence 目录。
 
 `examples/case_exp.json` 已显式内置 `output_contract`（`required_fields`、`status_enum`、`page_status_enum`、`page_required_keys`、`page_count_source_enum=["pptx","pdf","none"]`，与 `scripts/contract_guard.py` 及 `scripts/common.py` 的默认契约一致）。按文档两步生成夹具后运行主用例，`scripts/contract_guard.py --case examples/case_exp.json --result <work>/result.json` 返回 0（最终 `result.json` 含 `guard=true` 仍返回 0）；`gain_report.json` 为手工编辑基线 vs 技能实测对照。

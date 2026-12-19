@@ -29,6 +29,69 @@ import common
 from common import write_json
 
 
+def _controlled_tool_path():
+    raw = os.environ.get("DECK_TOOL_PATH", "").strip()
+    if not raw:
+        return None
+    return [part for part in raw.split(os.pathsep) if part]
+
+
+def _system_fallback_disabled():
+    return os.environ.get("DECK_DISABLE_SYSTEM_FALLBACKS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _which_tool(name, known_paths=()):
+    """受控依赖探测：DECK_TOOL_PATH 存在时只查该目录，便于在包内夹具稳定模拟缺依赖。"""
+    controlled = _controlled_tool_path()
+    if controlled is not None:
+        for directory in controlled:
+            candidate = Path(directory) / name
+            if candidate.exists() and os.access(str(candidate), os.X_OK):
+                return str(candidate)
+        return None
+    found = shutil.which(name)
+    if found:
+        return found
+    if _system_fallback_disabled():
+        return None
+    for item in known_paths:
+        if Path(item).exists():
+            return item
+    return None
+
+
+def dependency_status():
+    """记录渲染依赖实际可用性；受控 PATH 夹具不会读取宿主机兜底路径。"""
+    tools = {}
+    for name in ("pdftoppm", "pdftotext", "pdfinfo"):
+        path = _which_tool(name)
+        tools[name] = {"available": bool(path), "path": _display_arg(path) if path else None}
+    poppler_ok = all(item["available"] for item in tools.values())
+    soffice = _which_tool(
+        "soffice",
+        known_paths=(
+            "/usr/bin/soffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            r"C:\Program Files\LibreOffice\program\soffice.exe",
+            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        ),
+    ) or _which_tool(
+        "libreoffice",
+        known_paths=(
+            "/usr/bin/libreoffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            r"C:\Program Files\LibreOffice\program\soffice.exe",
+            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        ),
+    )
+    return {
+        "poppler": {"available": poppler_ok, "tools": tools},
+        "libreoffice": {"available": bool(soffice), "path": _display_arg(soffice) if soffice else None},
+        "controlled_tool_path": _controlled_tool_path() is not None,
+        "system_fallback_disabled": _system_fallback_disabled(),
+    }
+
+
 def export_with_powerpoint(pptx_path, pdf_path):
     try:
         import pythoncom  # noqa: F401
@@ -59,12 +122,23 @@ def export_with_powerpoint(pptx_path, pdf_path):
 
 
 def export_with_libreoffice(pptx_path, pdf_path):
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if not soffice:
-        for cand in ("/usr/bin/soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice", r"C:\Program Files\LibreOffice\program\soffice.exe", r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"):
-            if Path(cand).exists():
-                soffice = cand
-                break
+    soffice = _which_tool(
+        "soffice",
+        known_paths=(
+            "/usr/bin/soffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            r"C:\Program Files\LibreOffice\program\soffice.exe",
+            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        ),
+    ) or _which_tool(
+        "libreoffice",
+        known_paths=(
+            "/usr/bin/libreoffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            r"C:\Program Files\LibreOffice\program\soffice.exe",
+            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        ),
+    )
     if not soffice:
         return False, "libreoffice_missing"
     last = None
@@ -146,19 +220,16 @@ def platform_info():
         raw_commands = [shlex.split(raw, posix=(os.name != "nt"))]
         source = "env:OFFICE_RENDERER"
     else:
-        path = shutil.which("office-renderer")
+        path = _which_tool(
+            "office-renderer",
+            known_paths=("/usr/local/bin/office-renderer", "/opt/office-renderer/bin/office-renderer", "/usr/bin/office-renderer"),
+        )
         if path:
             raw_commands = [[path]]
-            source = "path"
+            source = "controlled_path" if _controlled_tool_path() is not None else ("path" if shutil.which("office-renderer") else "known_path")
         else:
             raw_commands = []
-            for cand in ("/usr/local/bin/office-renderer", "/opt/office-renderer/bin/office-renderer", "/usr/bin/office-renderer"):
-                if Path(cand).exists():
-                    raw_commands = [[cand]]
-                    source = "known_path"
-                    break
-            else:
-                source = "not_found"
+            source = "not_found"
     is_stub = os.environ.get("OFFICE_RENDERER_STUB", "").strip().lower() in ("1", "true", "yes", "on")
     stub_abs_path = None
     for argv in raw_commands:
@@ -238,17 +309,8 @@ def export_chain(pptx_path, pdf_path):
 
 def environment(selected=None, attempts=None):
     info = platform_info()
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if not soffice:
-        for cand in (
-            "/usr/bin/soffice",
-            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-            r"C:\Program Files\LibreOffice\program\soffice.exe",
-            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-        ):
-            if Path(cand).exists():
-                soffice = cand
-                break
+    deps = dependency_status()
+    soffice = deps["libreoffice"].get("path")
     try:
         import pythoncom  # noqa: F401
         import win32com.client  # noqa: F401
@@ -289,6 +351,7 @@ def environment(selected=None, attempts=None):
             "local_absolute": info["stub_abs_path"],
         },
         "local_soffice": {"available": bool(soffice), "path": _display_arg(soffice) if soffice else None},
+        "dependencies": deps,
         "powerpoint_com": {"available": com_ok},
         "selected": selected_label,
         "selected_stage": selected_base or None,

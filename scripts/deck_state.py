@@ -171,8 +171,14 @@ def snapshot_deck(path):
                 )
             entry["style"] = _shape_style(sh)
             entry["style_fingerprint"] = sha256_json(entry["style"])
+            xml_bytes = str(sh._element.xml).encode("utf-8")
+            xml_sha256 = hashlib.sha256(xml_bytes).hexdigest()
+            entry["xml_sha256"] = xml_sha256
             if "PICTURE" in str(sh.shape_type):
                 entry["image_sha256"] = hashlib.sha256(sh.image.blob).hexdigest()
+            entry["shape_sha256"] = sha256_json(
+                {"xml_sha256": xml_sha256, "image_sha256": entry.get("image_sha256")}
+            )
             if getattr(sh, "has_table", False):
                 entry["table"] = {
                     "rows": len(sh.table.rows),
@@ -221,6 +227,9 @@ def record(work, pptx, label, meta=None):
         "snapshot": "snapshots/state_v%d.json" % version,
         "master_unchanged": snap["master_sha256"] == history["baseline_master_sha256"],
     }
+    previous = history["versions"][-1] if history.get("versions") else None
+    entry["parent"] = previous.get("version") if previous else 0
+    entry["parent_sha256"] = previous.get("sha256") if previous else None
     if meta:
         entry["ops"] = meta.get("ops", [])
         entry["target_pages"] = meta.get("target_pages", [])
@@ -238,11 +247,17 @@ def verify(pptx, work):
     history = load_history(work)
     snap = snapshot_deck(pptx)
     baseline = history.get("baseline_master_sha256")
+    modified = bool(baseline is not None and snap["master_sha256"] != baseline)
+    failure = {"code": "MASTER_MODIFIED", "detail": "当前 deck 的母版闭包哈希与基线不一致"} if modified else None
     return {
-        "ok": baseline is None or snap["master_sha256"] == baseline,
+        "ok": not modified,
+        "master_modified": modified,
+        "failure_code": failure["code"] if failure else None,
+        "failure": failure,
         "master_sha256": snap["master_sha256"],
         "baseline": baseline,
         "page_count": snap["page_count"],
+        "master_parts": snap.get("master_parts", []),
     }
 
 

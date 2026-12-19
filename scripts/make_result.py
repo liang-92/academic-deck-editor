@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import common
+import deck_state
 import edit_log
 import starting_deck
 from common import sha256_file, write_json
@@ -37,10 +38,29 @@ def pdf_page_count(path):
 
 
 def history_audit(history, work):
-    """history 版本快照、pptx 备份、页哈希链与真实回退证据。"""
+    """history 版本快照、pptx 备份、父版本链、页哈希链与真实回退证据。"""
     rows = []
     snap_ok, backup_ok = True, True
-    for v in history.get("versions", []):
+    parent_errors = []
+    versions = list(history.get("versions", []))
+    for pos, v in enumerate(versions):
+        prev = versions[pos - 1] if pos > 0 else None
+        expected_parent = prev.get("version") if prev else 0
+        expected_parent_sha = prev.get("sha256") if prev else None
+        actual_parent = v.get("parent")
+        actual_parent_sha = v.get("parent_sha256")
+        parent_ok = actual_parent == expected_parent and (
+            prev is None or actual_parent_sha == expected_parent_sha
+        )
+        if not parent_ok:
+            parent_errors.append({
+                "version": v.get("version"),
+                "expected_parent": expected_parent,
+                "actual_parent": actual_parent,
+                "expected_parent_sha256": expected_parent_sha,
+                "actual_parent_sha256": actual_parent_sha,
+                "why": "HISTORY_PARENT_MISMATCH",
+            })
         snap_path = work / ("snapshots/state_v%d.json" % v["version"])
         backup_path = work / ("snapshots/deck_v%d.pptx" % v["version"])
         snap_exists = snap_path.exists()
@@ -68,6 +88,9 @@ def history_audit(history, work):
             "pptx_sha256": v.get("pptx_sha256"),
             "snapshot_sha256": v.get("sha256"),
             "master_unchanged": v.get("master_unchanged"),
+            "parent": actual_parent,
+            "parent_sha256": actual_parent_sha,
+            "parent_ok": parent_ok,
             "page_hashes": page_hashes,
             "ops": v.get("ops") or [],
             "target_pages": v.get("target_pages") or [],
@@ -92,10 +115,15 @@ def history_audit(history, work):
         "snapshots_present_and_digest_ok": snap_ok,
         "backups_present_and_digest_ok": backup_ok,
         "all_master_unchanged": all(v.get("master_unchanged", True) for v in history.get("versions", [])),
+        "parent_chain_ok": not parent_errors,
+        "parent_errors": parent_errors,
         "page_hash_chain": rows,
         "reverts_recorded": reverts,
-        "chain_ok": bool(snap_ok and backup_ok and all(v.get("master_unchanged", True) for v in history.get("versions", []))),
-        "definition": "每版 history 条目都对应 state_vN.json 快照与 deck_vN.pptx 备份，哈希与记录一致；真实回退以新版本记录并复用目标快照哈希",
+        "chain_ok": bool(
+            snap_ok and backup_ok and not parent_errors
+            and all(v.get("master_unchanged", True) for v in history.get("versions", []))
+        ),
+        "definition": "每版 history 条目都对应 state_vN.json 快照与 deck_vN.pptx 备份，父版本号/父快照哈希、哈希与记录一致；真实回退以新版本记录并复用目标快照哈希",
     }
 
 
@@ -252,7 +280,7 @@ def build(case, work):
         and not renderer_is_stub
         and verify.get("real_renderer", True) is not False
     )
-    pdf_pages = 0 if (renderer_is_stub or not pdf.exists()) else (raw_pdf_pages or 0)
+    pdf_pages = 0 if (renderer_is_stub or not pdf_ok or not pdf.exists()) else (raw_pdf_pages or 0)
 
     fit_pages = {p["index"]: p for p in fit.get("pages", [])}
     pages = []
@@ -286,6 +314,10 @@ def build(case, work):
 
     if not verify.get("ok"):
         failures.append({"code": "EXPORT_VERIFY_FAILED", "detail": verify.get("reason") or "导出核对不一致"})
+    dependency_failures = list(verify.get("dependency_failures") or [])
+    for code in dependency_failures:
+        if not any(f.get("code") == code for f in failures):
+            failures.append({"code": code, "detail": "渲染依赖不可用：%s" % (verify.get("reason") or code)})
     planned_pages = len(pages)
     valid_pptx = pptx.exists() and pptx.stat().st_size > 0
     pptx_pages = common.pptx_page_count(pptx) if valid_pptx else None
@@ -344,6 +376,9 @@ def build(case, work):
         limits.append("NO_RENDERER")
     if not verify.get("ok") and "EXPORT_VERIFY_FAILED" not in limits:
         limits.append("EXPORT_VERIFY_FAILED")
+    for code in dependency_failures:
+        if code not in limits:
+            limits.append(code)
     if pdf_pages is not None and pdf_pages != page_count:
         limits.append("PAGE_COUNT_MISMATCH")
     if pptx_pages is not None and pptx_pages != planned_pages:
@@ -361,9 +396,26 @@ def build(case, work):
             limits.append("TIME_TARGET_CONFLICT:target=%s,time=%s" % (target, suggested))
 
     master_ok = all(v.get("master_unchanged", True) for v in history.get("versions", []))
+    master_baseline = history.get("baseline_master_sha256")
+    current_master = None
+    if pptx.exists():
+        try:
+            from pptx import Presentation
+
+            current_master = deck_state.master_digest(Presentation(str(pptx)))
+        except Exception:
+            current_master = None
+    if master_baseline and current_master and current_master != master_baseline:
+        master_ok = False
     if not master_ok:
-        failures.append({"code": "MASTER_MODIFIED", "detail": "某个版本的母版哈希变了"})
-        limits.append("MASTER_MODIFIED")
+        failures.append({
+            "code": "MASTER_MODIFIED",
+            "detail": "某个版本的母版哈希变了，或当前 deck 母版与基线不一致",
+            "baseline_master_sha256": master_baseline,
+            "current_master_sha256": current_master,
+        })
+        if "MASTER_MODIFIED" not in limits:
+            limits.append("MASTER_MODIFIED")
 
     # 生成前覆盖检查若仍有未落页的图表/关键数字，必须传播到 failures/status，不能静默 ok。
     coverage_info = plan.get("coverage") or {}
@@ -377,6 +429,17 @@ def build(case, work):
 
     work_path = Path(work)
     hist_audit = history_audit(history, work_path)
+    if hist_audit.get("parent_errors"):
+        first_parent = hist_audit["parent_errors"][0]
+        failures.append({
+            "code": "HISTORY_PARENT_MISMATCH",
+            "detail": "history 父版本链断裂：v%s parent=%s 期望 %s" % (
+                first_parent.get("version"), first_parent.get("actual_parent"), first_parent.get("expected_parent")
+            ),
+            "parent_errors": hist_audit["parent_errors"],
+        })
+        if "HISTORY_PARENT_MISMATCH" not in limits:
+            limits.append("HISTORY_PARENT_MISMATCH")
     diff_audits = page_diffs_audit(work_path)
     trace_info = trace_audit(work_path)
     gold_info = page_gold_audit(work_path)
@@ -404,6 +467,9 @@ def build(case, work):
         or index_hard
         or renderer_is_stub
         or not pdf_ok
+        or not master_ok
+        or bool(hist_audit.get("parent_errors"))
+        or bool(dependency_failures)
         or load_edit_rejected(work / "history.json")
     )
     if not valid_pptx:
@@ -473,6 +539,8 @@ def build(case, work):
                 "pptx_backup": v.get("pptx_backup"),
                 "snapshot_sha256": v["sha256"],
                 "master_unchanged": v["master_unchanged"],
+                "parent": v.get("parent"),
+                "parent_sha256": v.get("parent_sha256"),
                 "pptx_sha256": v["pptx_sha256"],
                 "ops": v.get("ops") or [],
                 "target_pages": v.get("target_pages") or [],
@@ -499,6 +567,9 @@ def build(case, work):
             "overflow_pages": verify.get("overflow_pages", []),
             "bounds_violations": verify.get("bounds_violations", []),
             "pdf_sha256": verify.get("pdf_sha256"),
+            "dependency_failures": dependency_failures,
+            "dependencies": verify.get("dependencies") or {},
+            "failure_code": verify.get("failure_code"),
         },
         "evidence": {"slot_fill_rate": round(len([p for p in pages if p["anchors"]]) / max(1, len(pages)), 3),
                      "edit_log": edit_report["summary"],
