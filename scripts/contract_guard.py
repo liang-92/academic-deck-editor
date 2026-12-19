@@ -29,6 +29,23 @@ TYPE_MAP = {
     "null": type(None),
 }
 
+# required_fields 的期望类型（平台按 JSON 类型判缺失；null 一律视为缺失）。
+FIELD_TYPES = {
+    "case_id": str,
+    "status": str,
+    "pptx_path": str,
+    "pdf_path": str,
+    "page_count": int,
+    "planned_page_count": int,
+    "pdf_page_count": int,
+    "page_count_source": str,
+    "pages": list,
+    "artifacts": dict,
+    "failures": list,
+    "uncertainties": list,
+    "limits": list,
+}
+
 
 def validate_schema(node, schema, path, errors):
     """极简 JSON Schema 子集：type / required / properties / items / enum / minimum。"""
@@ -64,9 +81,18 @@ def guard(case, result_path, index_path=None):
     result = common.read_json(result_path)
     contract = case["output_contract"]
 
+    # 平台口径：required_fields 里存在但为 null 的键按缺失处理，因此这里
+    # 既查存在性也查非空性；失败出口必须写显式占位（not_generated / 0 / []）。
     for field in contract["required_fields"]:
         if field not in result:
             errors.append("result.json 缺少字段 %s" % field)
+        elif result[field] is None:
+            errors.append("字段 %s 为 null（平台按缺失处理；失败出口请写显式占位）" % field)
+    for field, want in FIELD_TYPES.items():
+        if field in result and result[field] is not None and not isinstance(result[field], want):
+            errors.append("字段 %s 类型错误：期望 %s，实际 %s" % (field, want.__name__, type(result[field]).__name__))
+        if want is int and isinstance(result.get(field), bool):
+            errors.append("字段 %s 不能是布尔值" % field)
 
     for key in ("status",):
         if key in result and result[key] not in contract["status_enum"]:
@@ -103,7 +129,10 @@ def guard(case, result_path, index_path=None):
         errors.append("page_count_source=%r 不在 %r" % (source, source_enum))
     pptx = result.get("pptx_path")
     pdf = result.get("pdf_path")
-    pptx_pages = common.pptx_page_count(pptx) if pptx else None
+    # not_generated 是失败出口的显式哨兵，等价于“没有该产物”，不参与路径存在性检查。
+    pptx_missing = (not pptx) or str(pptx) == common.NOT_GENERATED
+    pdf_missing = (not pdf) or str(pdf) == common.NOT_GENERATED
+    pptx_pages = common.pptx_page_count(pptx) if not pptx_missing else None
     if source == "pptx":
         if pptx_pages is None:
             errors.append("page_count_source=pptx 但 pptx_path 缺失或不可读取")
@@ -112,41 +141,54 @@ def guard(case, result_path, index_path=None):
     elif pptx_pages is not None:
         errors.append("最终 PPTX 存在（%d 页）时 page_count_source 必须为 pptx，实际 %r" % (pptx_pages, source))
     if source == "pdf":
+        if pdf_missing:
+            errors.append("page_count_source=pdf 但 pdf_path 未指向真实文件（%r）" % (pdf,))
         if pdf_count is None:
             errors.append("page_count_source=pdf 但 pdf_page_count 为 null")
         elif page_count != pdf_count:
             errors.append("page_count_source=pdf 但 page_count=%r 与 pdf_page_count=%r 不一致" % (page_count, pdf_count))
-        if not pdf or not Path(pdf).exists():
-            errors.append("page_count_source=pdf 但 pdf_path 不存在")
     if source == "none":
         if page_count != 0:
             errors.append("page_count_source=none 但 page_count=%r 非 0" % (page_count,))
-        if pptx_pages is not None or (pdf and Path(pdf).exists()):
-            errors.append("page_count_source=none 但仍存在有效 pptx/pdf 路径")
+        if pptx_pages is not None or not pdf_missing:
+            errors.append("page_count_source=none 但 pptx/pdf 仍指向真实产物")
+        if not pptx_missing or not pdf_missing:
+            errors.append("page_count_source=none 但 pptx_path / pdf_path 不是 not_generated 哨兵")
     if pdf_count is not None:
         if not isinstance(pdf_count, int) or isinstance(pdf_count, bool) or pdf_count < 0:
             errors.append("pdf_page_count=%r 非法，应为非负整数或 null" % (pdf_count,))
+        elif pdf_missing:
+            if pdf_count != 0:
+                errors.append("未生成 PDF（pdf_path=%r）时 pdf_page_count 必须为 0，实际 %r" % (pdf, pdf_count))
         elif page_count != pdf_count:
             codes = {f.get("code") for f in (result.get("failures") or []) if isinstance(f, dict)}
             if "PAGE_COUNT_MISMATCH" not in codes and "PAGE_COUNT_MISMATCH" not in set(result.get("limits") or []):
                 errors.append("pdf_page_count=%r 与最终成稿 page_count=%r 不一致但未记录 PAGE_COUNT_MISMATCH" % (pdf_count, page_count))
 
-    if pptx and not Path(pptx).exists():
+    if not pptx_missing and not Path(pptx).exists():
         errors.append("pptx_path 不存在：%s" % pptx)
-    if not pptx and result.get("status") != "failed" and source == "pptx":
+    if pptx_missing and result.get("status") != "failed" and source == "pptx":
         errors.append("非 failed 状态下 pptx_path 不能为空")
-    if pdf and not Path(pdf).exists():
+    if not pdf_missing and not Path(pdf).exists():
         errors.append("pdf_path 不存在：%s" % pdf)
-    if not pdf and not ({"NO_RENDERER", "PIPELINE_ABORTED"} & set(result.get("limits") or [])):
-        errors.append("pdf_path 为空但 limits 未声明 NO_RENDERER / PIPELINE_ABORTED")
+    if pdf_missing and not ({"NO_RENDERER", "PIPELINE_ABORTED"} & set(result.get("limits") or [])):
+        errors.append("pdf_path 未生成但 limits 未声明 NO_RENDERER / PIPELINE_ABORTED")
+    if pptx_missing and pdf_missing and result.get("status") != "failed":
+        errors.append("pptx 与 pdf 均未生成时 status 必须为 failed，实际 %r" % (result.get("status"),))
+    if pdf_missing and result.get("status") == "failed" and not any(
+        str(item).startswith("no_deck_generated:") for item in (result.get("limits") or [])
+    ):
+        errors.append("失败出口 limits 缺少 no_deck_generated:<CODE> 说明")
 
-    for name, path in (result.get("artifacts") or {}).items():
-        if path is None:
-            continue
-        if result.get("status") == "failed" and not Path(path).exists():
-            continue
-        if not Path(path).exists():
-            errors.append("artifacts.%s 不存在：%s" % (name, path))
+    artifacts = result.get("artifacts")
+    if isinstance(artifacts, dict):
+        for name, path in artifacts.items():
+            if path is None:
+                continue
+            if str(path) == common.NOT_GENERATED:
+                errors.append("artifacts.%s 不能用 not_generated 占位，未生成请置 null 或删除该键" % name)
+            elif not Path(path).exists():
+                errors.append("artifacts.%s 不存在：%s" % (name, path))
 
     if index_path and Path(index_path).exists():
         index = common.read_json(index_path)
@@ -159,7 +201,7 @@ def guard(case, result_path, index_path=None):
     if "result_schema" in contract:
         validate_schema(result, contract["result_schema"], "result", errors)
 
-    return {"ok": not errors, "errors": errors, "checks": ["required_fields", "enums", "page_keys", "paths", "anchors", "schema", "page_count_semantics"]}
+    return {"ok": not errors, "errors": errors, "checks": ["required_fields", "required_fields_non_null", "field_types", "enums", "page_keys", "paths", "artifacts", "anchors", "schema", "page_count_semantics"]}
 
 
 def main():

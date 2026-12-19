@@ -23,3 +23,9 @@
 diff 比快照不比字节，所以“只是重新保存了一次”不会被误判成改动；回退是拷回备份再记一版，历史只增不减，回退本身也可回溯。
 
 配合 `--revert` 的自测断言（快照哈希、页数、母版哈希三项必须与原版一致），把“可回溯”从说法变成可复现的检查。
+
+## v0.7.8 更新
+
+- 修复 `6ad-p2-explicit-edits` 假成功（edit_trace 与数字追溯一致才 `ok`）；合并/跨页/多层表 `TABLE_UNSUPPORTED`；上下标观测与限制；样式指纹 diff；fake_office_renderer 桩降 `partial`。
+- 独立证据与断言：`evidence/v079_v078/` 下外部夹具各 3 次运行，`independent_assertions.py` 独立核对契约、evidence_map 与备注。
+- `gain_report.json` 标 `arm="non-agent"`、`real_agent_arm=false`，不把手工基线写成 Agent 臂。

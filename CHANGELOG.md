@@ -1,3 +1,15 @@
+## v1.12.0 / 提交包 v0.7.8（状态一致性与边界显式化；独立断言与 non-agent 增益声明）
+
+包体：48 个文本文件（以包根 `compliance_check.py` 实测为准）。
+
+- `6ad-p2-explicit-edits` 假成功修复：`common.py` 数字抽取正则修复中文“图1/表1”被误抽成数字 1 的问题；`trace_check.py` 允许 `change_language` 更新标题/正文占位符；`make_result.py` 在 `edit_trace.ok=false` 或 `NUMBER_UNTRACEABLE` 时进入阻断并降 `partial`，不再静默 `ok`。
+- 失败与解析边界：扫描件/图片 PDF 无文字层直接写 `PDF_NO_TEXT`（不做 OCR），13 项必填非 null、产物路径用 `not_generated` 哨兵、无产物文件；合并单元格/缺格、跨页表、多层表头与异常网格统一标 `TABLE_UNSUPPORTED`（`kind=table_unsupported`，不生成伪表），进入阻断并降 `partial`。
+- 上下标与样式：`material_index.py` 观测 `<sub>/<sup>` 记 `scripts` 列表与 `SUPERSCRIPT_SUBSCRIPT_FLATTENED_TO_TEXT:<n>` 限制；`edit_page.py` 改写时若段落含上下标 run 且文本变化记 `SUPERSCRIPT_SUBSCRIPT_FLATTENED`，全同文本保留原 run。`deck_state.py` 快照新增字体、字号、粗斜体、颜色、对齐、段距、边框、填充与上下标基线指纹；`page_diff.py` 输出 `style` 指纹 delta 并验证非目标页结构/XML 字节不变。
+- 渲染器边界：`export_verify.py` 检测 `fake_office_renderer` 桩，`renderer_is_stub=true`、`RENDERER_STUB_UNVERIFIED`、`verification_level=stub_unverified`，不生成 preview；`make_result.py` 对 stub 或未验证 PDF 不记真实渲染证明，有效稿降 `partial` 并写 `NO_REAL_RENDERER`。
+- 契约守卫：`contract_guard.py` 与 A 同步为 required_fields 存在且非 null、字段类型（bool 拒绝整数）、`not_generated` 哨兵语义、`source=none` 必须哨兵+0 页、`artifacts` 仅允许真实存在文件、失败出口 limits 必含 `no_deck_generated:<CODE>`。
+- 证据与增益：新增不 import 生成器的独立断言集；`gain_report.json` 显式标 `arm="non-agent"`/`real_agent_arm=false`，说明增益 0 因缺真实双 Agent 臂；新增 `github_research.md` 记录公开项目结构对照（只学结构与思路，不复制代码/文字或分数）。
+- 文档与版本：`SKILL.md` 压至 7256 B（≤7500 B），README/SUBMISSION/USAGE/LIMITS/references/examples 同步 v0.7.8；自测扩至 17 组（新增无文本 PDF、stub、样式 diff、上下标、合并表），`passed=17, failed=0, determinism=true`。
+
 ## v1.11.0 / 提交包 v0.7.7（最终复核修复：master 闭包、整页压缩预算、整页翻译、短表与数字覆盖）
 
 包体：48 个文本文件（以包根 `compliance_check.py` 实测为准）。

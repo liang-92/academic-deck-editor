@@ -91,6 +91,65 @@ def master_parts(prs):
     return sorted(set(names))
 
 
+def _color_str(color_obj):
+    try:
+        if color_obj is None:
+            return None
+        ctype = getattr(color_obj, "type", None)
+        if ctype is None:
+            return None
+        try:
+            return str(color_obj.rgb)
+        except Exception:
+            return str(ctype)
+    except Exception:
+        return None
+
+
+def _shape_style(sh):
+    """样式指纹：字体、字号、粗斜体、颜色、边框、对齐、间距、上下标。"""
+    style = {
+        "font_names": [], "font_sizes": [], "bold": [], "italic": [],
+        "colors": [], "alignments": [], "space_after_pt": [], "line_spacing": [],
+        "script_baselines": [], "border_color": None, "border_width_pt": None,
+        "fill_color": None,
+    }
+    if getattr(sh, "has_text_frame", False):
+        for p in sh.text_frame.paragraphs:
+            style["alignments"].append(str(p.alignment))
+            if p.space_after is not None:
+                style["space_after_pt"].append(round(p.space_after.pt, 1))
+            if isinstance(p.line_spacing, float):
+                style["line_spacing"].append(round(p.line_spacing, 3))
+            for r in p.runs:
+                if r.font.name:
+                    style["font_names"].append(r.font.name)
+                if r.font.size is not None:
+                    style["font_sizes"].append(round(r.font.size.pt, 1))
+                style["bold"].append(bool(r.font.bold))
+                style["italic"].append(bool(r.font.italic))
+                c = _color_str(getattr(r.font, "color", None))
+                if c:
+                    style["colors"].append(c)
+                rpr = r._r.find("{http://schemas.openxmlformats.org/drawingml/2006/main}rPr")
+                if rpr is not None and rpr.get("baseline") not in (None, "", "0"):
+                    style["script_baselines"].append(str(rpr.get("baseline")))
+    try:
+        if sh.line is not None and sh.line.width is not None:
+            style["border_width_pt"] = round(sh.line.width.pt, 2)
+        style["border_color"] = _color_str(getattr(sh.line, "color", None)) if sh.line is not None else None
+    except Exception:
+        pass
+    try:
+        if getattr(sh, "fill", None) is not None:
+            style["fill_color"] = _color_str(sh.fill.fore_color)
+    except Exception:
+        pass
+    for key in ("font_names", "font_sizes", "colors", "alignments", "space_after_pt", "line_spacing", "script_baselines"):
+        style[key] = sorted(set(style[key]))
+    return style
+
+
 def snapshot_deck(path):
     prs = Presentation(str(path))
     pages = []
@@ -110,6 +169,8 @@ def snapshot_deck(path):
                 entry["font_sizes"] = sorted(
                     {round(r.font.size.pt, 1) for p in sh.text_frame.paragraphs for r in p.runs if r.font.size}
                 )
+            entry["style"] = _shape_style(sh)
+            entry["style_fingerprint"] = sha256_json(entry["style"])
             if "PICTURE" in str(sh.shape_type):
                 entry["image_sha256"] = hashlib.sha256(sh.image.blob).hexdigest()
             if getattr(sh, "has_table", False):
@@ -121,6 +182,7 @@ def snapshot_deck(path):
             shapes.append(entry)
         notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
         page_entry = {"index": idx, "layout": slide.slide_layout.name, "shapes": shapes, "notes": notes}
+        page_entry["style_sha256"] = sha256_json({s["name"]: s.get("style_fingerprint") for s in shapes})
         page_entry["page_sha256"] = sha256_json({"shapes": shapes, "notes": notes, "layout": page_entry["layout"]})
         pages.append(page_entry)
     return {

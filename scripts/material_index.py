@@ -86,6 +86,25 @@ def line_objects(page):
             size = max(round(s["size"] * 2) / 2 for s in spans)
             font = spans[0].get("font", "")
             bold = ("bold" in font.lower()) or bool(spans[0].get("flags", 0) & 16)
+            max_size = max((s.get("size", size) for s in spans), default=size)
+            main_origins = [
+                float((sp.get("origin") or (0, 0))[1] or 0.0)
+                for sp in spans if float(sp.get("size", max_size) or max_size) >= max_size * 0.9
+            ]
+            main_origin = max(main_origins) if main_origins else max((s.get("origin", (0, 0))[1] for s in spans), default=0.0)
+            sup_n = sub_n = 0
+            script_texts = []
+            for sp in spans:
+                sp_size = float(sp.get("size", max_size) or max_size)
+                origin_y = float((sp.get("origin") or (0, 0))[1] or 0.0)
+                is_sup = bool(int(sp.get("flags", 0) or 0) & 1)
+                is_sub = (sp_size <= max_size * 0.88 and origin_y > main_origin + 0.5 and not is_sup)
+                if is_sup or is_sub:
+                    if is_sup:
+                        sup_n += 1
+                    else:
+                        sub_n += 1
+                    script_texts.append(sp.get("text", ""))
             out.append(
                 {
                     "text": text,
@@ -94,6 +113,9 @@ def line_objects(page):
                     "bbox": [round(v, 2) for v in line["bbox"]],
                     "page": page.number + 1,
                     "font": font,
+                    "superscript": sup_n,
+                    "subscript": sub_n,
+                    "script_text": "".join(script_texts),
                 }
             )
     out.sort(key=lambda l: (round(l["bbox"][1], 1), l["bbox"][0]))
@@ -204,7 +226,7 @@ def extract_table_grid(page, lines, caption_line, base):
     """从表格绘制网格或行聚类恢复表格单元格，返回 grid_rows/columns/rows/grid_bbox。"""
     cap = pymupdf.Rect(caption_line["bbox"])
     drawings = page.get_drawings()
-    band = []
+    raw_rects = []
     for d in drawings:
         r = d.get("rect")
         if r is None:
@@ -218,26 +240,75 @@ def extract_table_grid(page, lines, caption_line, base):
             continue
         if max(r.width, r.height) < 6:
             continue
-        band.append(r)
+        raw_rects.append(r)
+    # 先找表头下方最近的一组等距横线（行边界），避免把表下方坐标图/示意图的
+    # 轴线、柱形一起并进表格 bbox 造成“缺边=合并单元格”的误判。
+    h_candidates = sorted([r for r in raw_rects if r.height <= 1.5 and r.width >= 20], key=lambda r: (r.y0 + r.y1) / 2)
+    h_clusters = []
+    for r in h_candidates:
+        yc = (r.y0 + r.y1) / 2
+        if h_clusters and yc - h_clusters[-1][-1][1] <= 40:
+            h_clusters[-1].append((yc, yc, r))
+        else:
+            h_clusters.append([(yc, yc, r)])
+    # 取横线数量最多（并列取最靠上）的簇作为表格网格
+    chosen = None
+    if h_clusters:
+        chosen = sorted(h_clusters, key=lambda cl: (-len(cl), cl[0][0]))[0]
+    band = []
+    if chosen and len(chosen) >= 2:
+        hs = [item[2] for item in chosen]
+        gy0 = min(r.y0 for r in hs) - 2
+        gy1 = max(r.y1 for r in hs) + 2
+        gx0 = min(r.x0 for r in hs) - 4
+        gx1 = max(r.x1 for r in hs) + 4
+        for r in raw_rects:
+            if r in hs:
+                band.append(r)
+            elif r.width <= 1.5 and r.height >= 8 and r.y0 <= gy1 and r.y1 >= gy0 and gx0 <= r.x0 <= gx1:
+                band.append(r)
     grid_bbox = None
     row_ys, col_xs = [], []
+    unsupported_reasons = []
+    h_lines_by_row = {}
+    v_lines_by_col = {}
     if band:
+        # PyMuPDF 的零高首矩形用 |= 不会扩展 union；这里显式取四边极值。
         u = pymupdf.Rect(band[0])
         for r in band[1:]:
-            u |= r
+            u = pymupdf.Rect(min(u.x0, r.x0), min(u.y0, r.y0), max(u.x1, r.x1), max(u.y1, r.y1))
         if u.width >= 40 and u.height >= 12:
             grid_bbox = u
             for r in band:
                 if r.width <= 1.5 and r.height >= 8:
-                    col_xs.append((r.x0 + r.x1) / 2)
+                    x = round((r.x0 + r.x1) / 2, 1)
+                    col_xs.append(x)
+                    v_lines_by_col.setdefault(x, []).append(r)
                 if r.height <= 1.5 and r.width >= 8:
-                    row_ys.append((r.y0 + r.y1) / 2)
+                    y = round((r.y0 + r.y1) / 2, 1)
+                    row_ys.append(y)
+                    h_lines_by_row.setdefault(y, []).append(r)
             col_xs = _dedup_vals(col_xs, 2.0)
             row_ys = _dedup_vals(row_ys, 2.0)
 
     grid_rows = []
+    raw_row_counts = []
     if grid_bbox is not None and len(col_xs) >= 2 and len(row_ys) >= 2:
         nrow, ncol = len(row_ys) - 1, len(col_xs) - 1
+        # 合并单元格会让某条内部横/竖边界中断：同一条边界上的线段总覆盖长度
+        # 明显小于整个网格宽/高；单条整宽/整高线段是正常无合并网格，不能按段数误判。
+        for y, segs in h_lines_by_row.items():
+            if grid_bbox.y0 - 2 <= y <= grid_bbox.y1 + 2:
+                cover = sum(max(0.0, r.width) for r in segs)
+                if cover < grid_bbox.width - 4:
+                    if "MERGED_CELL_OR_EMPTY_SPAN" not in unsupported_reasons:
+                        unsupported_reasons.append("MERGED_CELL_OR_EMPTY_SPAN")
+        for x, segs in v_lines_by_col.items():
+            if grid_bbox.x0 - 2 <= x <= grid_bbox.x1 + 2:
+                cover = sum(max(0.0, r.height) for r in segs)
+                if cover < grid_bbox.height - 4:
+                    if "MERGED_CELL_OR_EMPTY_SPAN" not in unsupported_reasons:
+                        unsupported_reasons.append("MERGED_CELL_OR_EMPTY_SPAN")
         cells = [[[] for _ in range(ncol)] for _ in range(nrow)]
         for l in lines:
             r = pymupdf.Rect(l["bbox"])
@@ -258,6 +329,9 @@ def extract_table_grid(page, lines, caption_line, base):
                 vals.append(norm_space(text))
             if any(vals):
                 grid_rows.append(vals)
+                raw_row_counts.append(len(vals))
+                if any(not v for v in vals) and "EMPTY_CELL_OR_MERGED_SPAN" not in unsupported_reasons:
+                    unsupported_reasons.append("EMPTY_CELL_OR_MERGED_SPAN")
 
     if len(grid_rows) < 2:
         # 无网格线或网格恢复失败：按表格下方的等宽正文行聚类成行（支持短表/不齐列/管道表）
@@ -293,12 +367,27 @@ def extract_table_grid(page, lines, caption_line, base):
                     grid_rows.append(rows_part)
                 else:
                     grid_rows.append([norm_space(x.get("text", "")) for x in grp if x.get("text")])
+            raw_row_counts = [len(r) for r in grid_rows]
+            if raw_row_counts and (len(set(raw_row_counts)) > 1):
+                if "ROW_CELL_COUNT_MISMATCH_OR_MERGED_CELL" not in unsupported_reasons:
+                    unsupported_reasons.append("ROW_CELL_COUNT_MISMATCH_OR_MERGED_CELL")
             # 不齐列补齐
             if grid_rows:
                 maxc = max(len(r) for r in grid_rows)
                 grid_rows = [r + [""] * (maxc - len(r)) for r in grid_rows]
+                if any(not cell for r in grid_rows for cell in r) and "EMPTY_CELL_OR_MERGED_SPAN" not in unsupported_reasons:
+                    unsupported_reasons.append("EMPTY_CELL_OR_MERGED_SPAN")
             if len(grid_rows) < 2 or max((len(r) for r in grid_rows), default=0) < 2:
                 grid_rows = []
+
+    # 多层表头：至少 3 行（表头≥2 行）且前两行都没有数字。
+    if len(grid_rows) >= 3:
+        if not find_numbers(" ".join(grid_rows[0])) and not find_numbers(" ".join(grid_rows[1])):
+            if "MULTI_LEVEL_HEADER" not in unsupported_reasons:
+                unsupported_reasons.append("MULTI_LEVEL_HEADER")
+    if grid_rows and len(grid_rows) < 2:
+        if "INSUFFICIENT_GRID_ROWS" not in unsupported_reasons:
+            unsupported_reasons.append("INSUFFICIENT_GRID_ROWS")
 
     columns = grid_rows[0] if grid_rows else []
     rows = grid_rows[1:] if len(grid_rows) > 1 else []
@@ -307,6 +396,8 @@ def extract_table_grid(page, lines, caption_line, base):
         "columns": columns,
         "rows": rows,
         "grid_bbox": [round(v, 1) for v in grid_bbox] if grid_bbox is not None else None,
+        "raw_row_counts": raw_row_counts,
+        "unsupported_reasons": unsupported_reasons,
     }
 
 def collect_page(page, base):
@@ -381,6 +472,7 @@ def main():
         "tables": [],
         "equations": [],
         "anchors": {},
+        "scripts": [],
         "failures": [],
         "limits": [],
     }
@@ -410,6 +502,25 @@ def main():
         lines = line_objects(page)
         per_page[page.number + 1] = lines
         all_lines.extend(lines)
+
+    total_text = norm_space(" ".join(l["text"] for l in all_lines))
+    if len(total_text) < 20:
+        index["failures"].append({"code": "PDF_NO_TEXT", "detail": "PDF 文本层为空或不足 20 字符（扫描件/图片型 PDF），未做 OCR"})
+        index["limits"].append("PDF_NO_TEXT:NO_OCR")
+        write_json(work / "paper_index.json", index)
+        print('{"ok": false, "reason": "PDF_NO_TEXT", "pages": %d}' % doc.page_count)
+        return 2
+
+    for l in all_lines:
+        sup_n = int(l.get("superscript") or 0)
+        sub_n = int(l.get("subscript") or 0)
+        if sup_n or sub_n:
+            index["scripts"].append({
+                "page": l["page"], "text": l["text"], "superscript": sup_n,
+                "subscript": sub_n, "script_text": l.get("script_text", ""),
+            })
+    if index["scripts"]:
+        index["limits"].append("SUPERSCRIPT_SUBSCRIPT_FLATTENED_TO_TEXT:%d" % len(index["scripts"]))
 
     base = body_size(all_lines)
     index["paper"]["body_size"] = base
@@ -523,10 +634,11 @@ def main():
                 context = join_parts(above[-4:])[:600]
             elif body_below:
                 context = join_parts(body_below[:4])[:600]
+            reasons = list(grid.get("unsupported_reasons") or [])
             if grid["grid_rows"]:
                 region_text = "\n".join(" | ".join(r) for r in grid["grid_rows"])
-                kind = "grid" if grid_box is not None else "text_rows"
                 bbox = grid["grid_bbox"] or [round(v, 1) for v in line["bbox"]]
+                kind = "grid" if grid_box is not None else "text_rows"
             else:
                 bottom = min(page.rect.y1 - 30, table_bottom + 210)
                 if body_below:
@@ -535,6 +647,29 @@ def main():
                 region_text = norm_space(page.get_text("text", clip=clip))
                 kind = "text_region"
                 bbox = [round(v, 1) for v in line["bbox"]]
+            # 跨页续表：下一页顶部出现“续表”或重复本页表头。
+            next_lines = per_page.get(pno + 1, [])
+            if grid["grid_rows"] and next_lines:
+                top_text = " ".join(l["text"] for l in next_lines if l["bbox"][1] < 300)
+                head = [x for x in grid["grid_rows"][0] if norm_space(x)]
+                if "续表" in top_text or re.search(r"(?:Table|表)\s*%s\s*[\(（]?\s*(?:cont|续)" % re.escape(str(item["number"])), top_text):
+                    if "CROSS_PAGE_TABLE" not in reasons:
+                        reasons.append("CROSS_PAGE_TABLE")
+                elif head:
+                    hit = sum(1 for h in head if h in top_text)
+                    if hit >= max(2, len(head) - 1) and hit >= len(head) * 0.6:
+                        if "CROSS_PAGE_TABLE" not in reasons:
+                            reasons.append("CROSS_PAGE_TABLE")
+            if reasons:
+                kind = "table_unsupported"
+                columns, rows, kept_grid = [], [], []
+                index["failures"].append({
+                    "code": "TABLE_UNSUPPORTED",
+                    "detail": "%s 第%d页：%s" % (aid, pno, ",".join(reasons)),
+                })
+                index["limits"].append("TABLE_UNSUPPORTED:%s:%s" % (aid, ",".join(reasons)))
+            else:
+                columns, rows, kept_grid = grid["columns"], grid["rows"], grid["grid_rows"]
             index["tables"].append(
                 {
                     "id": aid,
@@ -543,12 +678,14 @@ def main():
                     "page": pno,
                     "bbox": bbox,
                     "grid_bbox": grid["grid_bbox"],
-                    "columns": grid["columns"],
-                    "rows": grid["rows"],
-                    "grid_rows": grid["grid_rows"],
+                    "columns": columns,
+                    "rows": rows,
+                    "grid_rows": kept_grid,
                     "text": region_text[:1200],
                     "context": context,
                     "kind": kind,
+                    "unsupported_reasons": reasons,
+                    "raw_row_counts": grid.get("raw_row_counts") or [],
                 }
             )
             if section is not None:

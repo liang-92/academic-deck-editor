@@ -191,6 +191,8 @@ def evidence_items(index):
             }
         )
     for tab in index["tables"]:
+        if tab.get("kind") == "table_unsupported":
+            continue
         items.append(
             {
                 "kind": "tab",
@@ -462,7 +464,10 @@ def _find_sentence_for_number(index, token):
 
 def enforce_coverage(index, case, profile_name, budget, pages):
     """生成前覆盖检查：图表锚点与论文关键数字必须落到计划页，否则补页/替换或记录 failure。"""
-    coverage = {"figures_missing": [], "tables_missing": [], "paper_numbers_missing": [], "repairs": [], "failures": [], "figures_omitted": []}
+    coverage = {"figures_missing": [], "tables_missing": [], "tables_unsupported": [], "paper_numbers_missing": [], "repairs": [], "failures": [], "figures_omitted": []}
+    for tab in index.get("tables", []):
+        if tab.get("kind") == "table_unsupported":
+            coverage["tables_unsupported"].append({"id": tab["id"], "page": tab.get("page"), "reasons": tab.get("unsupported_reasons", [])})
     ev = evidence_items(index)
     # 1) 图表覆盖：缺图/表时替换末尾非封面非证据页，或在不超 max_pages 时追加
     coverage["figures_omitted"] = []

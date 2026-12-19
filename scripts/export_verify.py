@@ -67,6 +67,9 @@ def verify(work, pptx_path, pdf_path):
             "ok": False,
             "reason": "NO_RENDERER:%s" % method,
             "pages": 0,
+            "renderer_is_stub": False,
+            "real_renderer": False,
+            "verification_level": "no_renderer",
             "checks": {"page_count": False, "fonts": False, "images": False, "bounds": False},
             "environment": pdf_export.environment(None, attempts),
         }
@@ -138,12 +141,21 @@ def verify(work, pptx_path, pdf_path):
         "images": not image_mismatch,
         "bounds": not bounds_bad,
     }
+    env = pdf_export.environment(method, attempts)
+    renderer_is_stub = bool(
+        str(method).startswith("office-renderer(fake_stub")
+        or env.get("renderer_is_stub")
+    )
     preview_path = work / "preview.png"
-    preview_ok = pdf_export.render_preview(pdf_path, preview_path)
+    preview_ok = False if renderer_is_stub else pdf_export.render_preview(pdf_path, preview_path)
     report = {
-        "ok": all(checks.values()),
+        "ok": False if renderer_is_stub else all(checks.values()),
+        "reason": "RENDERER_STUB_UNVERIFIED" if renderer_is_stub else None,
         "method": method,
         "pages": doc.page_count,
+        "renderer_is_stub": renderer_is_stub,
+        "real_renderer": not renderer_is_stub,
+        "verification_level": "stub_unverified" if renderer_is_stub else "real_render",
         "checks": checks,
         "fonts_expected": facts["fonts"],
         "fonts_in_pdf": sorted(normalized),
@@ -158,7 +170,7 @@ def verify(work, pptx_path, pdf_path):
         "pdf_sha256": common.sha256_file(pdf_path),
         "preview_png": str(preview_path) if preview_ok else None,
         "preview_ok": preview_ok,
-        "environment": pdf_export.environment(method, attempts),
+        "environment": env,
     }
     write_json(work / "export_verify.json", report)
     return report

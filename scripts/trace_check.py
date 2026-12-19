@@ -31,7 +31,7 @@ ELEMENT_BY_OP = {
     "expand": {"Content Placeholder", "T_body", "T_body_fallback"},
     "insert_chart": {"Picture", "T_caption", "T_body", "Content Placeholder"},
     "set_notes": set(),
-    "change_language": {"Title", "T_title", "Title 1"},
+    "change_language": {"Title", "Title 1", "T_title", "Content Placeholder", "T_body", "T_body_fallback", "T_sub_fallback"},
 }
 
 

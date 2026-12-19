@@ -61,7 +61,7 @@ $ python selftest/failure_branches.py --work examples/_run/12p --out examples/_r
 ```text
 $ python selftest/make_fixtures.py --out selftest/_fixtures
 $ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest
-{"passed": 16, "failed": 0, "determinism": true}
+{"passed": 17, "failed": 0, "determinism": true}
 ```
 
 若 `selftest/_fixtures` 不存在，`run_selftest.py` 会自动调用 `make_fixtures.py --out <fixtures>` 补齐夹具（报告 `fixtures.generated=true`）；生成失败输出 `FIXTURES_MISSING` / `FIXTURES_GENERATE_FAILED` / `FIXTURES_INCOMPLETE` 的 JSON 并返回 1。自测断言顶层 `page_count_source=="pptx"` 且等于实际最终 PPTX 页数，`planned_page_count` 与 `pdf_page_count` 分列；页数偏差时 `page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、记 `PAGE_COUNT_MISMATCH`、主状态保持 ok；合成计划 8/成稿 7 记 `PAGE_COUNT_PLAN_VARIANCE`。自测另覆盖真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位成功且四项全真）、页级金标准正反例与手工编辑基线对照。失败分支复跑：`python selftest/failure_branches.py --work <12p work> --out selftest/_run/failure_branches`，输出 `{"cases": 3, "pass": true}`。

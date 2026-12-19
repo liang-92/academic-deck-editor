@@ -65,20 +65,25 @@ def abort(case, work, reason):
         "case_id": case["case_id"],
         "task": case.get("task", "academic_deck_editor"),
         "status": "failed",
-        "pptx_path": None,
-        "pdf_path": None,
+        "pptx_path": common.NOT_GENERATED,
+        "pdf_path": common.NOT_GENERATED,
         "page_count": 0,
         "planned_page_count": 0,
-        "pdf_page_count": None,
+        "pdf_page_count": 0,
         "page_count_source": "none",
         "version": 0,
         "pages": [],
-        "artifacts": {"paper_index": str(work / "paper_index.json")},
+        # artifacts 只引用真实存在的文件；解析期失败不伪造 deck/pdf/索引引用。
+        "artifacts": {},
         "failures": [{"code": reason, "detail": "解析阶段终止，未生成演示稿"}],
         "uncertainties": ["未进入生成阶段，页面级信息不可用"],
-        "limits": ["PIPELINE_ABORTED"],
+        "limits": ["PIPELINE_ABORTED", "no_deck_generated:%s" % reason],
         "versions": [],
     }
+    for extra in ("paper_index",):
+        cand = work / ("%s.json" % extra)
+        if cand.exists():
+            result["artifacts"][extra] = str(cand)
     write_json(work / "result.json", result)
     return result
 
@@ -101,7 +106,7 @@ def run_ops(work, ops):
 
 
 def record_edit_issues(result, edit_summary):
-    """记录编辑未全生效的原因，但不改主状态：主产物只要可输出就保持 ok。"""
+    """记录编辑未全生效的原因（保留 failures/limits 显式记录，不把预期拒绝冒充 applied）。"""
     requested = int(edit_summary.get("requested") or 0)
     rejected = edit_summary.get("rejected") or []
     if not requested:

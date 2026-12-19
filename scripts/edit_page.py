@@ -73,9 +73,39 @@ def title_shape(slide):
     return None
 
 
+def _run_has_script(run):
+    rpr = run._r.find("{http://schemas.openxmlformats.org/drawingml/2006/main}rPr")
+    if rpr is None:
+        rpr = run._r.get_or_add_rPr() if hasattr(run._r, "get_or_add_rPr") else None
+    if rpr is None:
+        return False
+    return rpr.get("baseline") not in (None, "", "0")
+
+
+def _note_script_flatten(work, shape, new_lines):
+    """改写会重建段落：若原段含上/下标 run 且文本确实变化，写 limits 说明。"""
+    if shape is None or not getattr(shape, "has_text_frame", False):
+        return
+    old_lines = [p.text for p in shape.text_frame.paragraphs]
+    if old_lines == list(new_lines):
+        return
+    if any(_run_has_script(run) for para in shape.text_frame.paragraphs for run in para.runs):
+        path = Path(work) / "edit_limits.json"
+        items = common.read_json(path) if path.exists() else []
+        if not isinstance(items, list):
+            items = []
+        if "SUPERSCRIPT_SUBSCRIPT_FLATTENED" not in items:
+            items.append("SUPERSCRIPT_SUBSCRIPT_FLATTENED")
+            write_json(path, items)
+
+
 def rewrite(shape, lines, size=None):
     tf = shape.text_frame
     tf.word_wrap = True
+    # 文字完全一致时不重建段落，保留原有 run 级样式（字号、颜色、上下标 baseline）。
+    existing = [p.text for p in tf.paragraphs]
+    if existing == list(lines):
+        return
     base_size = size
     base_space_after = None
     base_line_spacing = None
@@ -404,6 +434,7 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 if shape is None:
                     rejected.append({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING"})
                     continue
+                _note_script_flatten(work, shape, [op["text"]])
                 rewrite(shape, [op["text"]])
                 target["title"] = op["text"]
                 shapes_touched += 1
@@ -439,6 +470,7 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     shape = add_body_textbox(prs, slide, bullets)
                     fallback = "TEXTBOX_INSERTED"
                 else:
+                    _note_script_flatten(work, shape, bullets)
                     rewrite(shape, bullets)
                 target["bullets"] = bullets
                 target["claim"] = bullets[0]
@@ -465,6 +497,7 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     shape = add_body_textbox(prs, slide, bullets)
                     fallback = "TEXTBOX_INSERTED"
                 else:
+                    _note_script_flatten(work, shape, bullets)
                     rewrite(shape, bullets)
                 target["bullets"] = bullets
                 if fallback:
@@ -524,9 +557,11 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     rejected.append({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING",
                                      "lang": lang, "edit_applied": False, "applied": False})
                     continue
+                _note_script_flatten(work, tshape, [en_title])
                 rewrite(tshape, [en_title])
                 translated_shapes = [tshape.name]
                 if bshape is not None and bshape.text_frame.text.strip():
+                    _note_script_flatten(work, bshape, en_body)
                     rewrite(bshape, en_body)
                     translated_shapes.append(bshape.name)
                 else:

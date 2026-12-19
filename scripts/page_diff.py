@@ -61,6 +61,16 @@ def diff_snapshots(a, b):
                 changed.setdefault("geometry", {})[name] = {"from": geo_a, "to": geo_b}
             if sa[name].get("image_sha256") != sb[name].get("image_sha256"):
                 changed.setdefault("image", []).append(name)
+            style_a = sa[name].get("style") or {}
+            style_b = sb[name].get("style") or {}
+            if sa[name].get("style_fingerprint") != sb[name].get("style_fingerprint") or style_a != style_b:
+                keys = sorted(set(style_a) | set(style_b))
+                delta = {k: {"from": style_a.get(k), "to": style_b.get(k)} for k in keys if style_a.get(k) != style_b.get(k)}
+                changed.setdefault("style", {})[name] = {
+                    "from_fingerprint": sa[name].get("style_fingerprint"),
+                    "to_fingerprint": sb[name].get("style_fingerprint"),
+                    "delta": delta,
+                }
         if changed:
             details.append({"page": idx, "change": "modified", "fields": changed})
     return {

@@ -1,6 +1,6 @@
 # SUBMISSION（题 B：academic-deck-editor）
 
-版本：v0.7.7
+版本：v0.7.8
 
 包体：48 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑实测对照。
 
@@ -14,7 +14,7 @@ academic-deck-editor 把改稿拆成可检验的闭环：材料索引/场景骨�
 
 ## 好效果
 
-12 页 `starting_deck` 主用例实测：`status=ok`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diffs` 显示 `diff_v1_v2.json` 变化页 `[1,2,3]`、`pass=true`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`edit_trace` 形状级隔离通过（页 1 只改备注、页 2 只改 `T_title`、页 3 只改 `T_body`）；`page_gold` 38 项全过；导出四查（页数/字体/图片/边界）全 true。显式 `apply_edits=true` 兼容通过；移除 `apply_edits` 字段后同一 12 页用例仍默认执行 edits（3/3、version=2、`edit_log` 3 行、`page_diff` 12→12、`status=ok`）；`edits=[]` 时只导入，`status=ok`、version=1、`STARTING_DECK_IMPORT_ONLY`。1 页 deck 空 edits 导入 `status=ok`；未写 `apply_edits` 的越界编辑默认执行被拒，只记 `EDIT_OPS_REJECTED`、`status` 仍 ok。自测 16/16、失败分支 3/3。根 `gain_report.json` 记录手工编辑基线 vs 技能对照：版本快照 0→2、history 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→38 且通过率 1.0→1.0、导出四查 1.0→1.0。
+12 页 `starting_deck` 主用例实测：`status=ok`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diffs` 显示 `diff_v1_v2.json` 变化页 `[1,2,3]`、`pass=true`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`edit_trace` 形状级隔离通过（页 1 只改备注、页 2 只改 `T_title`、页 3 只改 `T_body`）；`page_gold` 38 项全过；导出四查（页数/字体/图片/边界）全 true。显式 `apply_edits=true` 兼容通过；移除 `apply_edits` 字段后同一 12 页用例仍默认执行 edits（3/3、version=2、`edit_log` 3 行、`page_diff` 12→12、`status=ok`）；`edits=[]` 时只导入，`status=ok`、version=1、`STARTING_DECK_IMPORT_ONLY`。1 页 deck 空 edits 导入 `status=ok`；未写 `apply_edits` 的越界编辑默认执行被拒，只记 `EDIT_OPS_REJECTED`、`status` 仍 ok。自测 17/17、失败分支 3/3。根 `gain_report.json` 记录手工编辑基线 vs 技能对照：版本快照 0→2、history 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→38 且通过率 1.0→1.0、导出四查 1.0→1.0。
 
 ## 一、这是什么
 
@@ -42,9 +42,9 @@ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_ru
 
 1p 用例 result.json：空 edits 导入为 `status=ok`、`page_count=1`、`planned_page_count=1`、`pdf_page_count=1`、`page_count_source="pptx"`、`version=1`、`edits_requested=0`、`edits_applied=0`、`edits_rejected=0`、`limits=["STARTING_DECK_IMPORT_ONLY"]`。未写 `apply_edits` 且 retitle 指向不存在的第 2 页时：`status=ok`、`page_count=1`、`planned_page_count=1`、`page_count_source="pptx"`、`version=1`、`edits_requested=1`、`edits_applied=0`、`edits_rejected=1`、`edit_apply.no_op=true`、`failures` 含 `EDIT_OPS_REJECTED`、`limits=["EDIT_OPS_REJECTED"]`；文件有效写出所以主状态保持 ok。
 
-页数来源语义：顶层 `page_count` 取最终成稿实际页数（有 PPTX 时等于实际幻灯片数，仅 PDF 时取 PDF 页数，无有效输出为 0），`page_count_source ∈ {"pptx","pdf","none"}`；`planned_page_count` 单列计划页数，`pdf_page_count` 单列最终 PDF 实际页数（未导出为 `null`）。计划与最终不同记 `PAGE_COUNT_PLAN_VARIANCE`，最终与 PDF 不一致记 `PAGE_COUNT_MISMATCH` 到 failures/limits，不改主状态。`contract_guard.py` 校验来源枚举、`page_count==len(pages)`、`pptx` 来源等于 PPTX 实际页数、`pdf` 来源等于 `pdf_page_count`、无输出时 `none/0`。
+页数来源语义：顶层 `page_count` 取最终成稿实际页数（有 PPTX 时等于实际幻灯片数，仅 PDF 时取 PDF 页数，无有效输出为 0），`page_count_source ∈ {"pptx","pdf","none"}`；`planned_page_count` 单列计划页数，`pdf_page_count` 单列最终 PDF 实际页数（未导出或失败出口写整数 `0`；`pptx_path/pdf_path` 未生成写 `"not_generated"` 哨兵）。计划与最终不同记 `PAGE_COUNT_PLAN_VARIANCE`，最终与 PDF 不一致记 `PAGE_COUNT_MISMATCH` 到 failures/limits，不改主状态。`contract_guard.py` 校验来源枚举、`page_count==len(pages)`、`pptx` 来源等于 PPTX 实际页数、`pdf` 来源等于 `pdf_page_count`、无输出时 `none/0`。
 
-自测：`{"passed": 16, "failed": 0, "determinism": true}`；含 12p 未写 `apply_edits` 默认执行 3/3 与显式 `apply_edits=true` 兼容、4p 3 条编辑及文本框 fallback、空 edits 只导入、1p 越界编辑默认执行被拒不改主状态、页数核对（计划 6 页、成稿 6 页、PDF 7 页 → `status=ok` + `PAGE_COUNT_MISMATCH`，`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`page_count_source="pptx"`；合成计划 8 页、成稿 7 页 → `PAGE_COUNT_PLAN_VARIANCE`）、真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位插入成功且四项检查全真/编号唯一/引用/图注）、页级金标准正反例、手工编辑基线对照与重复运行一致性。
+自测：`{"passed": 17, "failed": 0, "determinism": true}`；含 12p 未写 `apply_edits` 默认执行 3/3 与显式 `apply_edits=true` 兼容、4p 3 条编辑及文本框 fallback、空 edits 只导入、1p 越界编辑默认执行被拒不改主状态、页数核对（计划 6 页、成稿 6 页、PDF 7 页 → `status=ok` + `PAGE_COUNT_MISMATCH`，`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`page_count_source="pptx"`；合成计划 8 页、成稿 7 页 → `PAGE_COUNT_PLAN_VARIANCE`）、真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位插入成功且四项检查全真/编号唯一/引用/图注）、页级金标准正反例、手工编辑基线对照与重复运行一致性。
 
 ## 四、使用增益（基线 vs 技能，同一把尺子）
 
@@ -66,18 +66,18 @@ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_ru
 1. 场景是配额不是皮肤：槽位序列 + 页数上限 + 要点上限，换场景只换一个字符串。
 2. 编辑受约束：压缩不丢数字、扩写不造数字、插图四件套（锚点/资产/编号唯一/单位/引用/图注）不齐不插，越界给拒绝码。
 3. 版本是结构哈希：母版哈希防改坏、快照哈希判内容、字节哈希防外部改动；diff 比快照不比字节；历史每版可验证并支持真实回退。
-4. 证据可审计：`history_audit`、`page_diffs`、`edit_trace` 形状级隔离、`page_gold` 页级金标准、`export.checks` 四查与字体/图片/越界明细均写入 `result.json`，但只作记录不改正常用例主状态。
+4. 证据可审计：`history_audit`、`page_diffs`、`edit_trace` 形状级隔离、`page_gold` 页级金标准、`export.checks` 四查与字体/图片/越界明细均写入 `result.json`，；阻断项（如 edit_trace 失败、NUMBER_UNTRACEABLE、TABLE_UNSUPPORTED、stub 渲染）会降 `partial`，正常一致用例保持 `ok`。
 5. 失败分支可执行：找不到标题形状拒绝改写；正文占位符为空时插 `T_body_fallback` 文本框，不只报 `BODY_SHAPE_MISSING`；字体缺失保留模板声明字体并记录 `available=false`/`fallback_reason`，度量改用已装字体，不硬改模板字体。
 
 ## 六、可靠与体验
 
 - 失败有码：PDF_ENCRYPTED、PDF_NO_TEXT、INDEX_FAILED、MASTER_MODIFIED、NO_RENDERER、NUMBER_LOST、ASSET_MISSING、UNIT_MISSING、EDIT_OPS_REJECTED、PAGE_COUNT_MISMATCH、PAGE_COUNT_PLAN_VARIANCE 等，写进 result.json 的 failures/limits。
-- 辅助检查不误伤：无渲染器、编辑被拒、no-op、页数偏差、金标准未声明只写 failures/limits 和逐页降级记录，有效 pptx 已写出时主状态保持 ok。
+- 状态语义：`edit_trace.ok=false`、`NUMBER_UNTRACEABLE`、`TABLE_UNSUPPORTED`、`PDF_NO_TEXT`、`NO_SECTION`、stub 渲染器或未验证 PDF 等进入阻断，有效稿降 `partial`；无有效稿或解析硬失败为 `failed`；编辑被拒（`EDIT_OPS_REJECTED`）、页数偏差与材料限制仅记录不降级。
 - 契约守卫独立成脚本，退出码 1 即不合法，可接 CI。`guard` 位于一级契约必需字段之外：流水线先按契约字段写 `result.json` 并跑 `contract_guard.py`，通过后写回 `guard=true`，再对含 `guard` 的最终文件复跑 `contract_guard.py`，返回码 0（额外字段允许，兼容 `DEFAULT_CONTRACT` 与 `examples/case_exp.json` 的 `output_contract`）。
 
 ## 七、已知边界
 
-见 LIMITS.md：扫描件、双栏顺序、合并单元格表格、上下标单位、样式级变更不入 diff；12p 验收走 starting_deck 导入路径，不是“材料→骨架 12 页”路径。
+见 LIMITS.md：扫描件/图片 PDF 直接 `PDF_NO_TEXT` 不做 OCR；双栏顺序仍为近似；合并单元格、跨页表、多层表头显式 `TABLE_UNSUPPORTED`；上下标压平记 limits；样式 diff 覆盖字体/字号/颜色/边框/对齐指纹；fake_office_renderer 桩不冒充真实渲染。12p 验收走 starting_deck 导入路径，不是“材料→骨架 12 页”路径。
 
 ## 八、复现
 
@@ -92,6 +92,6 @@ python selftest/failure_branches.py --work examples/_run/12p --out examples/_run
 python scripts/compliance_check.py --root . --exclude selftest/_fixtures --exclude selftest/_run --exclude examples/_fixtures --exclude examples/_run
 ```
 
-`selftest/_fixtures` 缺失时直接运行 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` 也会自动调用 `make_fixtures.py` 生成夹具，不再报 `FileNotFoundError`；生成器不可用或失败时输出 `FIXTURES_*` JSON 错误并返回 1。干净解压单步复跑为 `{"passed": 16, "failed": 0, "determinism": true}`，`failure_branches.py` 为 `{"cases": 3, "pass": true}`。
+`selftest/_fixtures` 缺失时直接运行 `python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest` 也会自动调用 `make_fixtures.py` 生成夹具，不再报 `FileNotFoundError`；生成器不可用或失败时输出 `FIXTURES_*` JSON 错误并返回 1。干净解压单步复跑为 `{"passed": 17, "failed": 0, "determinism": true}`，`failure_branches.py` 为 `{"cases": 3, "pass": true}`。
 
 `examples/case_exp.json` 已显式内置 `output_contract`（`required_fields`、`status_enum`、`page_status_enum`、`page_required_keys`、`page_count_source_enum=["pptx","pdf","none"]`，与 `scripts/contract_guard.py` 及 `scripts/common.py` 的默认契约一致）。按文档两步生成夹具后运行主用例，`scripts/contract_guard.py --case examples/case_exp.json --result <work>/result.json` 返回 0（最终 `result.json` 含 `guard=true` 仍返回 0）；`gain_report.json` 为手工编辑基线 vs 技能实测对照。

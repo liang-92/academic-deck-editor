@@ -45,16 +45,30 @@
     "技能侧在同一 starting_deck 上用 edit_page + deck_state 记录版本快照、逐页 diff、隔离检查、页级金标准与导出四查；指标均来自本机真实产物。",
     "两边导出核对使用同一 export_verify 四查（页数/字体/图片/边界）。"
   ],
-  "report_version": "v0.7.7",
+  "report_version": "v0.7.8",
   "method": {
     "mode": "starting_deck_manual_edit_baseline",
     "baseline": "同一 starting_deck 手工编辑基线：载入后按页朴素改写标题/备注/正文并导出，不保形状隔离、不写 history/edit_log、无真实回退与页级金标准",
     "skill": "academic-deck-editor 主路径：导入、默认执行非空 edits、版本快照与 history、逐页 diff、形状级 trace、page_gold 检查、export_verify 四查",
-    "caveat": "可复现的手工编辑基线对照，不是同一 LLM 提示词开关；本机无模型接口，不伪造同提示词输出"
+    "caveat": "可复现的手工编辑基线对照，不是同一 LLM 提示词开关；本机无模型接口，不伪造同提示词输出",
+    "arm": "non-agent",
+    "real_agent_arm": false
   },
   "source_commands": [
     "python examples/make_demo.py --out examples/_fixtures",
     "python scripts/run_pipeline.py --case examples/case_exp.json --work <work>",
     "python scripts/baseline_compare.py --case examples/case_exp.json --work <work>"
-  ]
+  ],
+  "arm": "non-agent",
+  "real_agent_arm": false,
+  "agent_gain_status": {
+    "measured_gain": 0.0,
+    "reason": "缺少真实同模型同权限双 Agent 臂，仅完成手工编辑基线与技能路径非 Agent 对照",
+    "required_for_real_gain": [
+      "同模型同权限双 Agent 原始输出",
+      "日志",
+      "耗时",
+      "返工页数"
+    ]
+  }
 }

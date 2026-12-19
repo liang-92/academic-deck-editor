@@ -112,3 +112,12 @@ python scripts/baseline_compare.py --case selftest/_fixtures/cases/case_exp_12p.
 | D2-46 | P1 | 导出字体检查在云主机无 Calibri/Microsoft YaHei 时误判 fonts=false | 最终复核 | `export_verify.py` 增字体兼容映射并区分 font_substitution_compatible/unexpected，未知替换仍失败 | 16/16 自测通过，四查全真；未知替换反例仍失败 |
 
 复测汇总（v0.7.7）：`selftest/run_selftest.py` 16/16、`determinism=true`；primary 6ad-p1/p2/p3 strict 10/10/11 全过；boundary b1/b2 strict 通过；hidden p1/p2/p3 verify 10/10/10，h1/h2 honest=true、explicit=true、contract_ok=true。
+
+## 第十轮（v0.7.8 状态一致性与边界显式化）
+
+| 编号 | 级别 | 缺陷 | 根因 | 修法 |
+| --- | --- | --- | --- | --- |
+| D2-47 | P0 | `6ad-p2-explicit-edits` status=ok 但 `edit_trace.ok=false`、`NUMBER_UNTRACEABLE` | 数字正则把中文“图1/表1”误抽为数字 1；change_language 改 Content Placeholder 2 未列入允许形状；trace/数字失败未进阻断 | `common.py` 修 `_NUMBER_RE` 边界；`trace_check.py` 扩 change_language 允许形状；`make_result.py` trace_bad/number_bad 入 hard_block 降 partial |
+| D2-48 | P1 | 合并单元格/跨页表/多层表头被重建为伪表；扫描件无文字层失败契约缺占位 | 表启发式只支持简单网格；失败出口未统一哨兵 | `material_index.py` 边界覆盖与跨页/多层表检测→`TABLE_UNSUPPORTED`；失败出口 13 项非 null 与 `PDF_NO_TEXT` |
+| D2-49 | P1 | 上下标压平无记录；纯样式改动 diff 不可见 | 快照仅结构；无上下标观测 | `material_index.py`/`edit_page.py` 记上下标限制；`deck_state.py`/`page_diff.py` 增样式指纹与 delta |
+| D2-50 | P1 | fake_office_renderer 桩被当真实渲染证明；契约守卫未查 null/类型/artifact 存在 | 渲染器探测与守卫校验过松 | `export_verify.py` 标 stub_unverified；`make_result.py` 降 partial；`contract_guard.py` 加严 |

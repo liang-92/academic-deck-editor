@@ -2,7 +2,7 @@
 
 把一份论文材料按汇报场景生成为可编辑的学术 PPT 骨架，并支持逐页局部编辑、图表插入、版本回溯、导出一致性核对。
 
-包体：v0.7.7，48 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑的本机实测对照。
+包体：v0.7.8，48 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑的本机实测对照。
 
 ## 它解决什么
 
@@ -46,7 +46,7 @@ python scripts/contract_guard.py --case case.json --result work/result.json
 
 手工编辑基线对照（`python scripts/baseline_compare.py --case examples/case_exp.json --work <work>`）：基线直接载入起始 deck 按页朴素改写文本，不做形状隔离、不写快照/edit_log、无回退与页级金标准，产物 `manual_baseline.pptx`、`manual_baseline_raw.json`；对照结果：版本快照 0→2、history 版本历史 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→38 且通过率 1.0→1.0、导出四查 1.0→1.0。
 
-自测：`{"passed": 16, "failed": 0, "determinism": true}`，覆盖五类场景、12p 默认执行 edits 与显式兼容、空 edits 只导入、1p 导入与越界编辑默认拒绝不改主状态、页数上限、加密材料、真实回退（快照匹配/版本链）、重复运行、页数偏差（计划 6 页、PDF 7 页 → `status=ok` + `PAGE_COUNT_MISMATCH`，`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`page_count_source="pptx"`；合成计划 8 页/deck 7 页 → `PAGE_COUNT_PLAN_VARIANCE`）、隔离与 trace 形状级检查、NL 指令、图表四件套（无单位拒 `UNIT_MISSING`、显式单位插入成功且四项检查全真、编号唯一、引用含图号页码）、页级金标准正反例、手工编辑基线对照。夹具生成不可用时输出明确 JSON 错误码并返回非零。
+自测：`{"passed": 17, "failed": 0, "determinism": true}`，覆盖五类场景、无文本 PDF（PDF_NO_TEXT + 哨兵契约）、fake_office_renderer 桩降级、单页样式 diff 指纹与隔离、上下标观测、合并表 TABLE_UNSUPPORTED、12p 默认执行 edits 与显式兼容、空 edits 只导入、1p 导入与越界编辑默认拒绝不改主状态、页数上限、加密材料、真实回退（快照匹配/版本链）、重复运行、页数偏差（计划 6 页、PDF 7 页 → `status=ok` + `PAGE_COUNT_MISMATCH`，`page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、`page_count_source="pptx"`；合成计划 8 页/deck 7 页 → `PAGE_COUNT_PLAN_VARIANCE`）、隔离与 trace 形状级检查、NL 指令、图表四件套（无单位拒 `UNIT_MISSING`、显式单位插入成功且四项检查全真、编号唯一、引用含图号页码）、页级金标准正反例、手工编辑基线对照。夹具生成不可用时输出明确 JSON 错误码并返回非零。
 
 `examples/case_exp.json` 显式携带 `output_contract`（`required_fields`/`status_enum`/`page_status_enum`/`page_required_keys`/`page_count_source_enum=["pptx","pdf","none"]`，与 `common.py` 默认契约一致），按文档生成夹具后主路径 `contract_guard.py` 返回 0。
 
@@ -64,4 +64,4 @@ python scripts/contract_guard.py --case case.json --result work/result.json
 
 ## 边界
 
-只做结构与一致性，不做审美；材料必须有文字层与可识别的章节/图表题注。详见 LIMITS.md。
+只做结构与一致性，不做审美；扫描件/图片 PDF 无文字层直接 `PDF_NO_TEXT` 失败（不 OCR）；双栏顺序仍为近似；合并单元格、跨页表、多层表头显式 `TABLE_UNSUPPORTED`；上下标压平有 limits 说明；样式 diff 覆盖字体/字号/颜色/边框/对齐指纹。详见 LIMITS.md。

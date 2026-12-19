@@ -53,7 +53,7 @@ python scripts/insert_chart.py --work work --page 3 --anchor fig:1 --unit "%"
 
 ## result.json 页数字段
 
-顶层 `page_count` 取最终成稿实际页数：有最终 PPTX 时为实际幻灯片数，仅 PDF 时为 PDF 页数，无有效输出为 0；`page_count_source` 取 `"pptx" | "pdf" | "none"`。`planned_page_count` 单列计划页数（可与最终成稿不同），`pdf_page_count` 单列最终 PDF 实际页数（未导出为 `null`）。计划与最终成稿不一致记 `PAGE_COUNT_PLAN_VARIANCE`，最终成稿与 PDF 不一致记 `PAGE_COUNT_MISMATCH`，均只进 failures/limits，不降级主状态；`contract_guard.py` 校验 `page_count==len(pages)`、来源枚举与真实产物一致，并要求 `pptx` 来源时 `page_count` 等于 PPTX 实际页数。
+顶层 `page_count` 取最终成稿实际页数：有最终 PPTX 时为实际幻灯片数，仅 PDF 时为 PDF 页数，无有效输出为 0；`page_count_source` 取 `"pptx" | "pdf" | "none"`。`planned_page_count` 单列计划页数（可与最终成稿不同），`pdf_page_count` 单列最终 PDF 实际页数（未导出为 `0`）。计划与最终成稿不一致记 `PAGE_COUNT_PLAN_VARIANCE`，最终成稿与 PDF 不一致记 `PAGE_COUNT_MISMATCH`，均只进 failures/limits，不降级主状态；`contract_guard.py` 校验 `page_count==len(pages)`、来源枚举与真实产物一致，并要求 `pptx` 来源时 `page_count` 等于 PPTX 实际页数。
 
 ## 结果证据字段
 
@@ -64,5 +64,5 @@ python scripts/insert_chart.py --work work --page 3 --anchor fig:1 --unit "%"
 ## 环境
 
 - Python 3.10+，需要 python-pptx、pymupdf、Pillow；PDF 导出优先 PowerPoint COM（Windows），其次 LibreOffice（soffice）。
-- 无渲染器时 `--skip-pdf` 仍能出 pptx，result.json 的 status 保持 ok，limits 记 `NO_RENDERER`，`pdf_path=null`，不伪造 PDF。
+- 无渲染器时 `--skip-pdf` 仍能出 pptx，`pdf_path="not_generated"`、`pdf_page_count=0`，limits 记 `NO_RENDERER`，对 `pdf_ok=false` 降 `partial`（有真实渲染且四查通过才保持 ok）；fake_office_renderer 桩记 `RENDERER_STUB_UNVERIFIED`，不冒充真实渲染证明。
 - 字体建议在模板里显式指定（如 Microsoft YaHei），导出核对会逐个比对字体名。

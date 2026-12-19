@@ -205,6 +205,19 @@ def deck_font_stats(pptx_path):
         return {}
 
 
+def load_edit_rejected(history_path):
+    """history 任一版本记录过 rejected 编辑时视为阻断（不能静默 ok）。"""
+    try:
+        history = common.read_json(history_path)
+    except Exception:
+        return False
+    for v in history.get("versions", []):
+        for op in v.get("ops") or []:
+            if isinstance(op, dict) and op.get("rejected"):
+                return True
+    return False
+
+
 def build(case, work):
     plan = common.read_json(work / "page_plan.json")
     index = common.read_json(work / "paper_index.json")
@@ -222,8 +235,24 @@ def build(case, work):
     import_typography = (import_report or {}).get("typography") or {}
     if not font_metrics:
         font_metrics = import_typography
-    pdf_ok = bool(pdf.exists() and verify.get("ok") is not None and verify.get("pages"))
-    pdf_pages = pdf_page_count(pdf)
+    env = verify.get("environment") or {}
+    renderer_is_stub = bool(
+        verify.get("renderer_is_stub")
+        or verify.get("verification_level") == "stub_unverified"
+        or env.get("renderer_is_stub")
+        or str(verify.get("method") or "").startswith("office-renderer(fake_stub")
+    )
+    raw_pdf_pages = pdf_page_count(pdf) if pdf.exists() else 0
+    pdf_ok = bool(
+        verify.get("ok")
+        and verify.get("pages")
+        and pdf.exists()
+        and raw_pdf_pages is not None
+        and raw_pdf_pages > 0
+        and not renderer_is_stub
+        and verify.get("real_renderer", True) is not False
+    )
+    pdf_pages = 0 if (renderer_is_stub or not pdf.exists()) else (raw_pdf_pages or 0)
 
     fit_pages = {p["index"]: p for p in fit.get("pages", [])}
     pages = []
@@ -287,10 +316,33 @@ def build(case, work):
             }
         )
 
-    limits = []
-    if not pdf_ok:
+    limits = list(index.get("limits") or [])
+    # index 级硬失败（TABLE_UNSUPPORTED 等）必须进入 failures，不能静默通过。
+    for item in index.get("failures") or []:
+        if not isinstance(item, dict):
+            continue
+        code = item.get("code")
+        detail = item.get("detail", "")
+        if not any(f.get("code") == code and f.get("detail", "") == detail for f in failures):
+            failures.append({"code": code, "detail": detail})
+    edit_limits_path = work / "edit_limits.json"
+    if edit_limits_path.exists():
+        try:
+            for code in common.read_json(edit_limits_path) or []:
+                if code not in limits:
+                    limits.append(code)
+        except Exception:
+            pass
+    if renderer_is_stub:
+        failures.append({"code": "RENDERER_STUB_UNVERIFIED", "detail": "fake_office_renderer 桩输出不能作为真实渲染证明"})
+        for code in ("NO_REAL_RENDERER", "RENDERER_STUB_UNVERIFIED", "NO_RENDERER"):
+            if code not in limits:
+                limits.append(code)
+    elif not pdf_ok:
+        if not any(f.get("code") == "EXPORT_VERIFY_FAILED" for f in failures):
+            failures.append({"code": "EXPORT_VERIFY_FAILED", "detail": verify.get("reason") or "导出核对不一致"})
         limits.append("NO_RENDERER")
-    if not verify.get("ok"):
+    if not verify.get("ok") and "EXPORT_VERIFY_FAILED" not in limits:
         limits.append("EXPORT_VERIFY_FAILED")
     if pdf_pages is not None and pdf_pages != page_count:
         limits.append("PAGE_COUNT_MISMATCH")
@@ -330,24 +382,68 @@ def build(case, work):
     gold_info = page_gold_audit(work_path)
     chart_info = chart_audit(work_path)
 
-    # 主状态语义：主产物 deck.pptx 有效写出即 ok；编辑被拒、无改动、页数偏差、
-    # 无渲染器等辅助记录不降级。仅当版式审计 layout.pass=false 或生成覆盖存在
-    # 未落页的阻断 failure 时，有效稿降为 partial，无有效稿才 failed。
-    hard_block = bool(coverage_info.get("failures")) or layout_pass is False
+    # 主状态语义：有效 deck.pptx + 无阻断项 = ok；出现渲染器桩、无真实渲染、
+    # 编辑追踪失败、数字不可追溯、index 级 TABLE_UNSUPPORTED 等阻断项时降 partial；
+    # 无有效稿才 failed。不得把 trace 失败/数字失败静默写成 ok。
+    trace_bad = bool(trace_info.get("present") and not trace_info.get("ok"))
+    if trace_bad:
+        code_set = sorted({str(f.get("why") or f.get("code") or "TRACE_FAILED") for f in (trace_info.get("failures") or [])})
+        failures.append({"code": "EDIT_TRACE_FAILED", "detail": "编辑追踪不一致：%s" % ",".join(code_set)})
+        if "EDIT_TRACE_FAILED" not in limits:
+            limits.append("EDIT_TRACE_FAILED")
+    number_bad = any(f.get("code") == "NUMBER_UNTRACEABLE" for f in failures)
+    index_hard = any(
+        f.get("code") in ("TABLE_UNSUPPORTED", "PDF_NO_TEXT", "NO_SECTION")
+        for f in (index.get("failures") or []) if isinstance(f, dict)
+    )
+    hard_block = (
+        bool(coverage_info.get("failures"))
+        or layout_pass is False
+        or trace_bad
+        or number_bad
+        or index_hard
+        or renderer_is_stub
+        or not pdf_ok
+        or load_edit_rejected(work / "history.json")
+    )
     if not valid_pptx:
         status = "failed"
     elif hard_block:
         status = "partial"
     else:
         status = "ok"
+    pptx_path_value = str(pptx) if valid_pptx else common.NOT_GENERATED
+    pdf_path_value = str(pdf) if valid_pdf else common.NOT_GENERATED
+    artifacts = {}
+    for name, candidate in (
+        ("paper_index", work_path / "paper_index.json"),
+        ("page_plan", work_path / "page_plan.json"),
+        ("history", work_path / "history.json"),
+        ("snapshots", work_path / "snapshots"),
+        ("export_verify", work_path / "export_verify.json"),
+        ("fit_report", work_path / "fit_report.json"),
+        ("trace_report", work_path / "trace_report.json"),
+        ("page_gold_report", work_path / "page_gold_report.json"),
+        ("chart_check", work_path / "chart_check.json"),
+        ("preview", verify.get("preview_png") if (pdf_ok and verify.get("preview_png")) else None),
+    ):
+        if candidate and Path(candidate).exists():
+            artifacts[name] = str(candidate)
+        elif name in ("paper_index", "page_plan", "history", "export_verify", "fit_report"):
+            if "ARTIFACT_MISSING:%s" % name not in limits:
+                limits.append("ARTIFACT_MISSING:%s" % name)
+    if renderer_is_stub and "preview" in artifacts:
+        del artifacts["preview"]
     result = {
         "case_id": case["case_id"],
         "task": case.get("task", "academic_deck_editor"),
         "status": status,
-        "pptx_path": str(pptx) if pptx.exists() else None,
-        "pdf_path": str(pdf) if pdf_ok else None,
-        "preview_path": verify.get("preview_png") if pdf_ok else None,
-        "preview_ok": bool(verify.get("preview_ok")),
+        "pptx_path": pptx_path_value,
+        "pdf_path": pdf_path_value,
+        "preview_path": verify.get("preview_png") if (pdf_ok and verify.get("preview_png")) else common.NOT_GENERATED,
+        "preview_ok": bool(verify.get("preview_ok")) and not renderer_is_stub,
+        "renderer_is_stub": renderer_is_stub,
+        "renderer_evidence_level": "stub_unverified" if renderer_is_stub else ("real_render" if pdf_ok else "none"),
         # 顶层 page_count = 最终成稿实际页数：优先最终 PPTX 实际页数，仅 PDF 时取 PDF 实际页数；
         # planned_page_count 只记录计划页数，两者不一致时在 failures/limits 如实记录，不改变来源。
         "page_count": page_count,
@@ -361,20 +457,12 @@ def build(case, work):
         "edit_log_summary": edit_report["summary"],
         "layout_diff": edit_report["layout"],
         "failure_branches": failure_branches,
-        "artifacts": {
-            "paper_index": str(work_path / "paper_index.json"),
-            "page_plan": str(work_path / "page_plan.json"),
-            "history": str(work_path / "history.json"),
-            "snapshots": str(work_path / "snapshots"),
-            "export_verify": str(work_path / "export_verify.json"),
-            "fit_report": str(work_path / "fit_report.json"),
-            "trace_report": str(work_path / "trace_report.json") if (work_path / "trace_report.json").exists() else None,
-            "page_gold_report": str(work_path / "page_gold_report.json") if (work_path / "page_gold_report.json").exists() else None,
-            "chart_check": str(work_path / "chart_check.json") if (work_path / "chart_check.json").exists() else None,
-            "preview": verify.get("preview_png") if verify else None,
-        },
+        "artifacts": artifacts,
         "failures": failures,
-        "uncertainties": [],
+        "uncertainties": (
+            ["PDF_RENDER_UNVERIFIED:stub_renderer"] if renderer_is_stub else
+            (["PDF_RENDER_UNVERIFIED:no_real_renderer"] if not pdf_ok else [])
+        ),
         "limits": limits,
         "versions": [
             {

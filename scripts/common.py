@@ -15,6 +15,16 @@ import re
 import sys
 from pathlib import Path
 
+# 失败出口的显式“未生成”哨兵；平台契约要求必填字段非 null，这里统一常量。
+NOT_GENERATED = "not_generated"
+
+
+def is_generated(path_value):
+    if not path_value:
+        return False
+    return str(path_value) != NOT_GENERATED and Path(str(path_value)).exists()
+
+
 # ---------------------------------------------------------------- 路径与哈希
 
 
@@ -104,7 +114,7 @@ _UNITS = (
 )
 
 _NUMBER_RE = re.compile(
-    r"(?<![\w.])"
+    r"(?<![A-Za-z0-9_.])"
     r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?:\s*[×x]\s*10\s*(?:\^|\*\*)?\s*[-−]?\d+)?"
     r"\s*(?P<unit>" + _UNITS + r")?"

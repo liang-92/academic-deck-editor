@@ -1,4 +1,4 @@
-# 编辑留痕（v0.7.7 真实运行）
+# 编辑留痕（v0.7.8 真实运行）
 
 ## 12 页 starting_deck + 3 条 edits（默认执行；case 显式 apply_edits=true 为兼容写法）
 

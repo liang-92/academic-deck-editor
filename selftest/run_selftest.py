@@ -70,7 +70,7 @@ def run_case(fixtures, out, case_name, profile, expect_pages, use_pdf):
         checks["snapshot_exists"] = snapshot_path.exists()
         checks["history_audit_ok"] = bool((result.get("history_audit") or {}).get("chain_ok"))
         checks["export_checks_explicit"] = (
-            True if not result.get("pdf_path")
+            True if result.get("pdf_path") in (None, "", "not_generated")
             else set((result.get("export") or {}).get("checks", {})) >= {"page_count", "fonts", "images", "bounds"}
         )
         checks["edit_trace_present"] = bool((result.get("edit_trace") or {}).get("present"))
@@ -122,6 +122,168 @@ def page_count_mismatch_check(fixtures, out, source_work):
         "mismatch_limit": "PAGE_COUNT_MISMATCH" in (result.get("limits") or []),
     }
     return {"case": "page_count_mismatch", "checks": checks, "summary": payload, "stderr": err}
+
+
+def extended_boundary_checks(fixtures, out, source_work):
+    """新增边界：PDF_NO_TEXT 哨兵契约、stub 渲染器降级、单页样式 diff 指纹、上下标观测、合并表 TABLE_UNSUPPORTED。"""
+    import pymupdf
+    from pptx import Presentation
+    from pptx.util import Pt
+    from pptx.dml.color import RGBColor
+
+    base = out / "extended_boundary"
+    if base.exists():
+        shutil.rmtree(base)
+    base.mkdir(parents=True, exist_ok=True)
+    checks = {}
+
+    # 1) 扫描件/无文本层 PDF：必须 failed + PDF_NO_TEXT，且 13 项必填非 null、无产物文件。
+    no_text_dir = base / "no_text"
+    no_text_dir.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    page = doc.new_page(width=500, height=700)
+    page.draw_rect(pymupdf.Rect(80, 100, 420, 400), fill=(0.8, 0.8, 0.8))
+    doc.save(str(no_text_dir / "paper.pdf"))
+    doc.close()
+    edge_case = read(fixtures / "cases" / "edge_encrypted_pdf.json")
+    no_text_case = dict(edge_case)
+    no_text_case["case_id"] = "edge_pdf_no_text"
+    no_text_case["paper"] = "paper.pdf"
+    no_text_case.pop("paper_password", None)
+    no_text_case.pop("starting_deck", None)
+    no_text_case_path = no_text_dir / "case.json"
+    no_text_case_path.write_text(json.dumps(no_text_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    code, payload, err = call([str(PIPE), "--case", str(no_text_case_path), "--work", str(no_text_dir / "work")])
+    nres = read(no_text_dir / "work" / "result.json") if (no_text_dir / "work" / "result.json").exists() else {}
+    req = (no_text_case.get("output_contract") or {}).get("required_fields") or []
+    checks["no_text_failed_explicit"] = (
+        code == 0 and bool(payload.get("guard"))
+        and nres.get("status") == "failed"
+        and any(f.get("code") == "PDF_NO_TEXT" for f in nres.get("failures", []))
+        and all(nres.get(k) is not None for k in req)
+        and nres.get("pptx_path") == "not_generated" and nres.get("pdf_path") == "not_generated"
+        and nres.get("pdf_page_count") == 0 and nres.get("page_count_source") == "none"
+        and not (no_text_dir / "work" / "deck.pptx").exists()
+        and not (no_text_dir / "work" / "deck.pdf").exists()
+    )
+
+    # 2) fake_office_renderer 桩：不得冒充真实渲染证明，必须 partial + 哨兵。
+    stub_work = base / "stub_renderer"
+    shutil.copytree(source_work, stub_work)
+    ev_path = stub_work / "export_verify.json"
+    ev = read(ev_path)
+    ev["ok"] = True
+    ev["method"] = "office-renderer(fake_stub)"
+    ev["renderer_is_stub"] = True
+    ev["real_renderer"] = False
+    ev["verification_level"] = "stub_unverified"
+    ev.setdefault("environment", {})["renderer_is_stub"] = True
+    ev_path.write_text(json.dumps(ev, ensure_ascii=False, indent=2), encoding="utf-8")
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(stub_work)])
+    sres = read(stub_work / "result.json") if (stub_work / "result.json").exists() else {}
+    s_guard_code, s_guard_payload, _ = call([
+        str(ROOT / "scripts" / "contract_guard.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"),
+        "--result", str(stub_work / "result.json"),
+    ])
+    checks["stub_renderer_partial_not_proof"] = (
+        sres.get("status") == "partial"
+        and any(f.get("code") == "RENDERER_STUB_UNVERIFIED" for f in sres.get("failures", []))
+        and sres.get("renderer_is_stub") is True
+        and sres.get("pdf_path") == "not_generated" and sres.get("pdf_page_count") == 0
+        and "NO_REAL_RENDERER" in (sres.get("limits") or [])
+        and "RENDERER_STUB_UNVERIFIED" in (sres.get("limits") or [])
+        and s_guard_code == 0 and bool(s_guard_payload.get("ok"))
+    )
+
+    # 3) 单页样式改动：diff 必须含 style 指纹明细，非目标页哈希与 slide XML 字节不变。
+    style_work = base / "style_diff"
+    shutil.copytree(source_work, style_work)
+    prs = Presentation(str(style_work / "deck.pptx"))
+    target_slide = prs.slides[1]
+    tshape = next((s for s in target_slide.shapes if s.name in ("T_title", "Title 1") and s.has_text_frame), None)
+    if tshape is None:
+        tshape = next((s for s in target_slide.shapes if s.has_text_frame), None)
+    if tshape is not None:
+        for p in tshape.text_frame.paragraphs:
+            for r in p.runs:
+                r.font.size = Pt(31)
+                r.font.color.rgb = RGBColor(0x12, 0x34, 0x56)
+                r.font.bold = True
+    prs.save(str(style_work / "deck.pptx"))
+    versions_before = len(read(style_work / "history.json").get("versions", []))
+    call([str(ROOT / "scripts" / "deck_state.py"), "record", "--pptx", str(style_work / "deck.pptx"), "--work", str(style_work), "--label", "style probe"])
+    versions_after = len(read(style_work / "history.json").get("versions", []))
+    diff_path = style_work / ("diff_v%d_v%d.json" % (versions_before, versions_after))
+    if diff_path.exists():
+        diff_path.unlink()
+    code_diff, diff_payload, _ = call([str(ROOT / "scripts" / "page_diff.py"), "--work", str(style_work), "--from", str(versions_before), "--to", str(versions_after)])
+    code_iso, iso_payload, _ = call([str(ROOT / "scripts" / "page_diff.py"), "--work", str(style_work), "--from", str(versions_before), "--to", str(versions_after), "--isolation", "2"])
+    diff_report = read(diff_path) if diff_path.exists() else {}
+    target_style = {}
+    for det in diff_report.get("details", []):
+        if det.get("page") == 2:
+            target_style = (det.get("fields") or {}).get("style") or {}
+    iso_report = read(style_work / ("isolation_v%d_v%d.json" % (versions_before, versions_after))) if (style_work / ("isolation_v%d_v%d.json" % (versions_before, versions_after))).exists() else {}
+    checks["style_diff_fingerprint_and_isolation"] = (
+        code_diff == 0 and code_iso == 0 and bool(iso_payload.get("ok"))
+        and bool(target_style)
+        and any("font_sizes" in (v.get("delta") or {}) for v in target_style.values())
+        and iso_report.get("non_target_structure_changed") == []
+        and iso_report.get("non_target_bytes_changed") == []
+    )
+
+    # 4) 上下标观测：PDF 含 <sub>/<sup> 时记 scripts 与 LIMITS 说明。
+    sup_dir = base / "scripts_probe"
+    sup_dir.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=800)
+    page.insert_htmlbox(pymupdf.Rect(50, 50, 550, 200), "<p>Water H<sub>2</sub>O and energy x<sup>2</sup> = 4 for test.</p>")
+    doc.save(str(sup_dir / "paper.pdf"))
+    doc.close()
+    sup_case = dict(no_text_case)
+    sup_case["case_id"] = "edge_scripts"
+    sup_case["paper"] = "paper.pdf"
+    (sup_dir / "case.json").write_text(json.dumps(sup_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    call([str(ROOT / "scripts" / "material_index.py"), "--case", str(sup_dir / "case.json"), "--work", str(sup_dir / "work")])
+    sidx = read(sup_dir / "work" / "paper_index.json") if (sup_dir / "work" / "paper_index.json").exists() else {}
+    scripts = sidx.get("scripts") or []
+    checks["scripts_observed_and_limited"] = (
+        any(s.get("superscript") for s in scripts) and any(s.get("subscript") for s in scripts)
+        and any(str(x).startswith("SUPERSCRIPT_SUBSCRIPT_FLATTENED_TO_TEXT") for x in (sidx.get("limits") or []))
+    )
+
+    # 5) 合并单元格表：边界线中断必须记 TABLE_UNSUPPORTED，不生成伪表。
+    tbl_dir = base / "merged_table"
+    tbl_dir.mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    page = doc.new_page(width=520, height=700)
+    page.insert_text((60, 70), "Table 1 Merged cell probe 2026", fontsize=13)
+    x0, x1, y0, y1 = 60, 460, 100, 175
+    for y in (100, 125, 150, 175):
+        page.draw_line((x0, y), (x1, y), width=1)
+    for x in (60, 260, 460):
+        page.draw_line((x, y0), (x, y1), width=1)
+    # 抹掉一段内部竖线（模拟合并单元格），其余表体文字保持可抽取
+    page.draw_rect(pymupdf.Rect(256, 128, 264, 172), fill=(1, 1, 1), color=None)
+    page.insert_text((70, 120), "A 12.3 mg/L", fontsize=10)
+    page.insert_text((270, 120), "B 18.7 mg/L", fontsize=10)
+    page.insert_text((70, 145), "merged row 12.4 mg/L", fontsize=10)
+    page.insert_text((70, 168), "C 9.8 mg/L", fontsize=10)
+    doc.save(str(tbl_dir / "paper.pdf"))
+    doc.close()
+    tbl_case = dict(no_text_case)
+    tbl_case["case_id"] = "edge_merged_table"
+    tbl_case["paper"] = "paper.pdf"
+    (tbl_dir / "case.json").write_text(json.dumps(tbl_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    call([str(ROOT / "scripts" / "material_index.py"), "--case", str(tbl_dir / "case.json"), "--work", str(tbl_dir / "work")])
+    tidx = read(tbl_dir / "work" / "paper_index.json") if (tbl_dir / "work" / "paper_index.json").exists() else {}
+    ut = [t for t in tidx.get("tables", []) if t.get("kind") == "table_unsupported"]
+    checks["merged_table_explicit_unsupported"] = (
+        bool(ut)
+        and any("MERGED" in r for t in ut for r in (t.get("unsupported_reasons") or []))
+        and any(f.get("code") == "TABLE_UNSUPPORTED" for f in (tidx.get("failures") or []))
+    )
+    return {"case": "extended_boundary_checks", "checks": checks, "summary": {"work": str(base)}, "stderr": ""}
 
 
 def starting_deck_edits_check(fixtures, out):
@@ -462,6 +624,7 @@ def main():
 
     # 回退：把第一例退到 v1，快照哈希必须与 v1 完全一致
     first = out / cases[0][0].replace(".json", "")
+    results.append(extended_boundary_checks(fixtures, out, first))
     results.append(page_count_mismatch_check(fixtures, out, first))
     v1 = read(first / "snapshots" / "state_v1.json")
     code, payload, err = call([str(DIFF), "--work", str(first), "--revert", "1"])
@@ -489,14 +652,22 @@ def main():
         shutil.rmtree(edge)
     code, payload, err, edge_work = run_case(fixtures, out, "edge_encrypted_pdf.json", "group_meeting", 0, False)
     result = read(edge_work / "result.json") if (edge_work / "result.json").exists() else {}
+    required = (read(fixtures / "cases" / "edge_encrypted_pdf.json").get("output_contract") or {}).get("required_fields") or []
+    artifacts = result.get("artifacts") or {}
     checks = {
         "status_failed": result.get("status") == "failed",
-        "failure_code_present": bool(result.get("failures")),
+        "failure_code_present": bool(result.get("failures")) and any(f.get("code") == "PDF_ENCRYPTED" for f in result.get("failures", [])),
         "guard_ok": bool(payload.get("guard")),
+        "required_non_null": bool(required) and all(result.get(k) is not None for k in required),
+        "sentinel_paths": result.get("pptx_path") == "not_generated" and result.get("pdf_path") == "not_generated",
         "pages_zero": result.get("page_count") == 0
         and result.get("planned_page_count") == 0
-        and result.get("pdf_page_count") is None
-        and result.get("page_count_source") == "none",
+        and result.get("pdf_page_count") == 0
+        and result.get("page_count_source") == "none"
+        and result.get("pages") == [],
+        "abort_limit": any(str(x).startswith("no_deck_generated:") for x in (result.get("limits") or [])),
+        "no_artifacts_dangling": all(v is None or Path(v).exists() for v in artifacts.values()),
+        "no_deck_files": not (edge_work / "deck.pptx").exists() and not (edge_work / "deck.pdf").exists(),
     }
     results.append({"case": "edge_encrypted_pdf", "checks": checks, "summary": payload, "stderr": err})
 

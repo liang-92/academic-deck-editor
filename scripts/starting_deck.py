@@ -570,7 +570,9 @@ def finalize(case, work):
     pdf_report = common.read_json(work / "pdf_report.json") if (work / "pdf_report.json").exists() else {"ok": False, "reason": "NO_RENDERER"}
     overflow = common.read_json(work / "pdf_overflow.json") if (work / "pdf_overflow.json").exists() else {}
     pdf = work / "deck.pdf"
-    pdf_ok = bool(pdf_report.get("ok") and pdf.exists())
+    pdf_env = pdf_report.get("environment") or {}
+    renderer_stub = bool(pdf_env.get("renderer_is_stub") or str(pdf_report.get("method") or "").startswith("office-renderer(fake_stub"))
+    pdf_ok = bool(pdf_report.get("ok") and pdf.exists() and not renderer_stub)
     fit_pages = {p["index"]: p for p in fit.get("pages", [])}
     pages = []
     failures = []
@@ -603,7 +605,7 @@ def finalize(case, work):
     if pptx_pages is None:
         valid_pptx = False
     planned_pages = len(pages)
-    pdf_pages = pdf_report.get("pages") if pdf_ok else None
+    pdf_pages = (pdf_report.get("pages") or 0) if pdf_ok else 0
     if valid_pptx:
         page_count, page_count_source = pptx_pages, "pptx"
     elif pdf_ok and pdf.exists() and pdf.stat().st_size > 0:
@@ -626,26 +628,30 @@ def finalize(case, work):
     environment = pdf_report.get("environment") or {}
     # 签名/页数/渲染核对只作记录；有效 pptx 已写出时主状态保持 ok。
     status = "ok" if valid_pptx else "failed"
+    artifacts = {}
+    for name, cand in (
+        ("paper_index", work / "paper_index.json"),
+        ("page_plan", work / "page_plan.json"),
+        ("evidence_map", work / "evidence_map.json"),
+        ("deck_snapshot", work / "deck_snapshot.json"),
+        ("fit_report", work / "fit_report.json"),
+        ("import_report", work / "import_report.json"),
+    ):
+        if cand.exists():
+            artifacts[name] = str(cand)
     result = {
         "case_id": case["case_id"],
         "task": case.get("task", "academic_deck_editor"),
         "status": status,
-        "pptx_path": str(pptx_path) if pptx_path.exists() else None,
-        "pdf_path": str(pdf) if pdf_ok else None,
+        "pptx_path": str(pptx_path) if valid_pptx else common.NOT_GENERATED,
+        "pdf_path": str(pdf) if (pdf_ok and pdf.exists()) else common.NOT_GENERATED,
         "page_count": page_count,
         "planned_page_count": planned_pages,
         "pdf_page_count": pdf_pages,
         # 顶层 page_count 取最终成稿实际页数（优先 PPTX）；计划页数单列 planned_page_count。
         "page_count_source": page_count_source,
         "pages": pages,
-        "artifacts": {
-            "paper_index": str(work / "paper_index.json"),
-            "page_plan": str(work / "page_plan.json"),
-            "evidence_map": str(work / "evidence_map.json"),
-            "deck_snapshot": str(work / "deck_snapshot.json"),
-            "fit_report": str(work / "fit_report.json"),
-            "import_report": str(work / "import_report.json"),
-        },
+        "artifacts": artifacts,
         "failures": failures,
         "uncertainties": ["导入模式保留原 deck 内容，只改版式与页序"] if not failures else [],
         "limits": limits,
