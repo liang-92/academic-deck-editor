@@ -2,7 +2,7 @@
 
 把一份论文材料按汇报场景生成为可编辑的学术 PPT 骨架，并支持逐页局部编辑、图表插入、版本回溯、导出一致性核对。
 
-包体：v0.7.9，49 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑的本机实测对照，标 non-agent。
+包体：v0.7.10，49 个文本文件（包内未压缩总字节以包根 `compliance_check.py` 实测为准）。根目录 `gain_report.json` 为手工编辑基线 vs 技能编辑的本机实测对照，标 non-agent。
 
 ## 它解决什么
 
@@ -38,7 +38,7 @@ python scripts/contract_guard.py --case case.json --result work/result.json
 - `status=ok`、`version=2`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`；顶层 `page_count` 是最终成稿实际页数，计划页数与 PDF 实际页数分列；`failures=[]`、`limits=[]`、`contract_guard.py` rc=0
 - 3 条 edits 全部生效（`edit_apply.applied=3/requested=3`、`rejected=[]`），`edit_log` 3 行；`diff_v1_v2.json` 变化页 `[1,2,3]`（页 1 改备注、页 2 改标题、页 3 压缩正文），`page_diffs[0].pass=true`
 - `history_audit`：2 个版本快照与备份齐全且 digest 一致、`chain_ok=true`、母版未变；真实回退会新建版本并复用目标快照哈希
-- `edit_trace.ok=true`、`shape_isolation_ok=true`：页 1 只改备注，页 2 只改 `T_title`，页 3 只改 `T_body`，其余 9 页哈希不变
+- `edit_trace.ok=true`、`shape_isolation_ok=true`：页 1 只改备注，页 2 只改 `T_title`，页 3 只改 `T_body`，其余 9 页哈希不变；retitle 改写保留原 run 粗体/字体/字号，页 2 标题字重与页 1/3 同层级标题一致
 - `page_gold`：12 页金标准 38 项检查全过（`pass_rate=1.0`），未改页 4–12 与 v1 页哈希一致
 - 导出四查：`page_count/fonts/images/bounds` 全 true，`pdf_sha256=3bd383e2c0af6d908143f7872a7f99b2f893e8a8c291829bb54681be4135add8`，`fonts_in_pdf=["Calibri","MicrosoftYaHei","NotoSansSC-Bold","NotoSansSC-Regular"]`，越界 0
 - `case["edits"]` 非空且未写 `apply_edits` 时默认执行并记录 `edit_apply`/`edit_log`/`page_diff`；显式 `apply_edits=true` 兼容；显式 `apply_edits=false` 或 `edits` 为空/缺失时只导入，`status=ok`、`version=1`、`STARTING_DECK_IMPORT_ONLY`

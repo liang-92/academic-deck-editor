@@ -395,6 +395,47 @@ def starting_deck_12p_check(fixtures, out):
     result2 = read(work2 / "result.json") if (work2 / "result.json").exists() else {}
     diff2 = result2.get("page_diff")
     diff_report2 = read(diff2) if diff2 and Path(diff2).exists() else {}
+
+    retitle_style = {}
+    try:
+        from pptx import Presentation
+
+        pptx2 = Path(str(result2.get("pptx_path") or (work2 / "deck.pptx")))
+        if not pptx2.is_absolute():
+            pptx2 = (work2 / pptx2).resolve()
+        prs_style = Presentation(str(pptx2))
+
+        def _title_run_style(slide):
+            for shp in slide.shapes:
+                if shp.name in ("Title 1", "Title 2", "T_title", "T_title_fallback") and getattr(shp, "has_text_frame", False):
+                    para = shp.text_frame.paragraphs[0]
+                    if para.runs:
+                        run = para.runs[0]
+                        return {
+                            "text": shp.text_frame.text.strip(),
+                            "bold": run.font.bold,
+                            "size": run.font.size.pt if run.font.size else None,
+                            "name": run.font.name,
+                        }
+            return {}
+
+        s1 = _title_run_style(prs_style.slides[0])
+        s2 = _title_run_style(prs_style.slides[1])
+        s3 = _title_run_style(prs_style.slides[2])
+        retitle_style = {"page1": s1, "page2": s2, "page3": s3}
+        retitle_style_ok = bool(
+            s2.get("text") == "研究背景与问题（组会版）"
+            and s2.get("bold") is True
+            and s1.get("bold") is True
+            and s2.get("bold") == s1.get("bold")
+            and s2.get("name") == s1.get("name")
+            and s2.get("size") == s1.get("size")
+            and s2.get("bold") == s3.get("bold")
+            and s2.get("name") == s3.get("name")
+        )
+    except Exception as exc:
+        retitle_style = {"error": str(exc)[:160]}
+        retitle_style_ok = False
     edit_checks = {
         "edit_returncode_ok": code2 == 0 and bool(payload2.get("guard")),
         "edit_status_ok": result2.get("status") == "ok",
@@ -407,6 +448,7 @@ def starting_deck_12p_check(fixtures, out):
         "edit_log_rows": len(result2.get("edit_log", [])) == 3,
         "export_ok": bool(result2.get("export_ok")),
         "page_diff_present": bool(diff_report2) and diff_report2.get("pages_from") == 12 and diff_report2.get("pages_to") == 12,
+        "retitle_title_weight_preserved": retitle_style_ok,
     }
 
     # edits 为空列表：正常导入，不报错、不降级。

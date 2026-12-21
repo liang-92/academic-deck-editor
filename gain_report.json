@@ -44,9 +44,9 @@
     "手工编辑基线直接载入 starting_deck 后按页做朴素文本改写：不保字号/布局，不做形状隔离，不写 history 快照与 edit_log，无真实回退与页级金标准校验。",
     "技能侧在同一 starting_deck 上用 edit_page + deck_state 记录版本快照、逐页 diff、隔离检查、页级金标准与导出四查；指标均来自本机真实产物。",
     "两边导出核对使用同一 export_verify 四查（页数/字体/图片/边界）。",
-    "v0.7.9 复核：独立复核 10/10、失败分支 8/8、自测 17/17；仍缺真实同模型同权限双 Agent 臂，arm=non-agent、real_agent_arm=false、measured_gain=0.0。"
+    "v0.7.10 复核：独立复核 10/10、失败分支 8/8、自测 17/17；retitle 保留原 run 字重/字体，页2标题与页1/3一致；仍缺真实同模型同权限双 Agent 臂，arm=non-agent、real_agent_arm=false、measured_gain=0.0。"
   ],
-  "report_version": "v0.7.9",
+  "report_version": "v0.7.10",
   "method": {
     "mode": "starting_deck_manual_edit_baseline",
     "baseline": "同一 starting_deck 手工编辑基线：载入后按页朴素改写标题/备注/正文并导出，不保形状隔离、不写 history/edit_log、无真实回退与页级金标准",

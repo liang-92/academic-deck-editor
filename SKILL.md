@@ -5,7 +5,7 @@ description: 对已有学术 PPT 逐页局部编辑、接外部 deck 改版式�
 
 # academic-deck-editor
 
-包体：v0.7.9，49 个文本文件（合规以 `compliance_check.py` 实测为准）。`gain_report.json` 标 non-agent，不冒充双 Agent 增益；独立复核 `selftest/independent_assertions.py`。
+包体：v0.7.10，49 个文本文件（合规以 `compliance_check.py` 实测为准）。`gain_report.json` 标 non-agent，不冒充双 Agent 增益；独立复核 `selftest/independent_assertions.py`。
 
 ## 适用与输入
 

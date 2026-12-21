@@ -23,6 +23,7 @@ import argparse
 import json
 import re
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +36,7 @@ from common import norm_space, overlap_pairs, write_json
 
 from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
+from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
 EMU = 12700
@@ -106,6 +108,15 @@ def rewrite(shape, lines, size=None):
     existing = [p.text for p in tf.paragraphs]
     if existing == list(lines):
         return
+    base_rpr = None
+    for para in tf.paragraphs:
+        for run in para.runs:
+            rpr = run._r.find(qn("a:rPr"))
+            if rpr is not None:
+                base_rpr = deepcopy(rpr)
+                break
+        if base_rpr is not None:
+            break
     base_size = size
     base_space_after = None
     base_line_spacing = None
@@ -129,7 +140,17 @@ def rewrite(shape, lines, size=None):
             p.line_spacing = base_line_spacing
         run = p.add_run()
         run.text = line
-        if base_size:
+        if base_rpr is not None:
+            new_rpr = deepcopy(base_rpr)
+            if size is not None:
+                new_rpr.set("sz", str(int(round(size * 100))))
+            elif base_size and new_rpr.get("sz") is None:
+                new_rpr.set("sz", str(int(round(base_size * 100))))
+            old_rpr = run._r.find(qn("a:rPr"))
+            if old_rpr is not None:
+                run._r.remove(old_rpr)
+            run._r.insert(0, new_rpr)
+        elif base_size:
             run.font.size = Pt(base_size)
 
 

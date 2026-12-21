@@ -169,6 +169,45 @@ def main():
                 pdf_pages = doc.page_count
         except Exception:
             pdf_pages = None
+    retitle_style_detail = {}
+    retitle_style_ok = False
+    try:
+        from pptx import Presentation
+
+        pptx_pos = base_result.get("pptx_path")
+        pptx_path = Path(str(pptx_pos)) if isinstance(pptx_pos, str) and pptx_pos not in ("", "not_generated", "none") else base_work / "deck.pptx"
+        if not pptx_path.is_absolute():
+            pptx_path = (base_work / pptx_path).resolve()
+        prs_pos = Presentation(str(pptx_path))
+
+        def _title_style_of(slide):
+            for shp in slide.shapes:
+                if shp.name in ("Title 1", "Title 2", "T_title", "T_title_fallback") and getattr(shp, "has_text_frame", False):
+                    para = shp.text_frame.paragraphs[0]
+                    if para.runs:
+                        run = para.runs[0]
+                        return {
+                            "text": shp.text_frame.text.strip(),
+                            "bold": run.font.bold,
+                            "size": run.font.size.pt if run.font.size else None,
+                            "name": run.font.name,
+                        }
+            return {}
+
+        ts1 = _title_style_of(prs_pos.slides[0])
+        ts2 = _title_style_of(prs_pos.slides[1])
+        ts3 = _title_style_of(prs_pos.slides[2])
+        retitle_style_detail = {"slide1": ts1, "slide2": ts2, "slide3": ts3}
+        retitle_style_ok = bool(
+            ts1.get("bold") is True
+            and ts2.get("bold") is True
+            and ts2.get("bold") == ts1.get("bold") == ts3.get("bold")
+            and ts2.get("name") == ts1.get("name") == ts3.get("name")
+            and ts2.get("size") == ts1.get("size") == ts3.get("size")
+            and "组会版" in str(ts2.get("text") or "")
+        )
+    except Exception as exc:
+        retitle_style_detail = {"error": str(exc)[:160]}
     positive_ok = (
         base_result.get("status") == "ok"
         and base_result.get("failures") == []
@@ -183,6 +222,7 @@ def main():
         and base_result.get("export_ok") is True
         and export_rep.get("ok") is True
         and pdf_pages == base_result.get("pdf_page_count")
+        and retitle_style_ok
     )
     add(
         "positive_explicit_edits_no_regression",
@@ -196,6 +236,8 @@ def main():
             "export_ok": base_result.get("export_ok"),
             "pdf_page_count": base_result.get("pdf_page_count"),
             "actual_pdf_pages": pdf_pages,
+            "retitle_title_style": retitle_style_detail,
+            "retitle_title_weight_preserved": retitle_style_ok,
         },
         [base_result_path, trace_path, export_path],
     )

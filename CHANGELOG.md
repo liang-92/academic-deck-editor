@@ -1,3 +1,11 @@
+## v1.14.0 / 提交包 v0.7.10（P2 收尾：retitle 保留原 run 字重/字体与样式一致）
+
+包体：49 个文本文件（以包内 `compliance_check.py` 实测为准）。
+
+- `scripts/edit_page.py` 的 `rewrite()` 在清理文本框前克隆首个非空 run 的 `a:rPr`，重建 run 时保留原粗体、字体、字号与颜色等字符样式（显式 `size` 参数可覆盖字号）；平台显式编辑 `6ad-p2-explicit-edits` retitle 后第 2 页标题字重与第 1/3 页粗体标题一致，不再偏细。
+- 回归：`selftest/run_selftest.py` 在既有 12p `edit_checks` 内新增 `retitle_title_weight_preserved`；`selftest/independent_assertions.py` 在既有正向断言内新增 `retitle_title_style` 独立比对 slide1/2/3 标题 run 的 bold/size/name；不新增包内文件，保持 17/17 与 10/10。
+- 不回退：`edit_trace.ok=true`、`shape_isolation_ok=true`、母版/历史 parent/非目标 shape 隔离与 8 类失败分支、PDF 页数核对保持通过；`examples/result_evidence.json`、`examples/selftest_output.txt` 与 `gain_report.json` 更新至 v0.7.10，`gain_report.json` 保持 `mode="starting_deck_manual_edit_baseline"`、`arm="non-agent"`、`real_agent_arm=false`、`measured_gain=0.0`。
+
 ## v1.13.0 / 提交包 v0.7.9（5 类破损负例、独立复核入口与当前证据索引）
 
 包体：49 个文本文件（以包内 `compliance_check.py` 实测为准）。

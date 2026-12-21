@@ -1,5 +1,5 @@
 {
-  "case_id": "evidence_v0.7.9",
+  "case_id": "evidence_v0.7.10",
   "main_case_12p": {
     "status": "ok",
     "page_count": 12,
@@ -292,14 +292,14 @@
     ]
   },
   "selftest": {
-    "passed": 16,
+    "passed": 17,
     "failed": 0,
     "determinism": true
   },
   "independent_assertions": {
     "passed": 10,
     "failed": 0,
-    "elapsed_seconds": 17.58,
+    "elapsed_seconds": 22.72,
     "entry": "selftest/independent_assertions.py",
     "assertions": [
       {
@@ -345,7 +345,7 @@
     ]
   },
   "evidence_index": {
-    "version": "v0.7.9",
+    "version": "v0.7.10",
     "package_internal": true,
     "note": "不引用包外 evidence 目录；证据由包内入口在当前 --out 运行目录生成，以下为生成脚本与验证入口的 SHA256。",
     "commands": [
@@ -362,18 +362,19 @@
       "compliance.json"
     ],
     "key_file_sha256": {
-      "SKILL.md": "a17781732833b1585291111d0a5352e249af1a79aefddc6ea33d3f5f8e5a4016",
-      "selftest/run_selftest.py": "3b4c9649c8a4cd757741908f8f41b1bcbdf26254cdb421be1f8d15b2a552baef",
+      "SKILL.md": "c4a1af45635a13053451a0bea4c5a1a38017ed5131d7e3231754ba299412da2f",
+      "selftest/run_selftest.py": "8695e23ffdfd435d420815b47970fbb1899ffcb4ceed43cdd6893423a986f0a7",
       "selftest/failure_branches.py": "bb68c55e2d8ebac566ab4fb7f24afb4c149522315654f4fb32118efa7f5bb355",
-      "selftest/independent_assertions.py": "b65850f26e90161146e87b89b66606edbcd8d3a394d21f81f5e1ba3c8bf1eab5",
+      "selftest/independent_assertions.py": "6c4d852b5c1c9583411bf4c22635844692de7ab839935cedd5cf3feadde53511",
       "scripts/deck_state.py": "63de813fc8d8d55916817a49993632643f4a9e52a1c4ea28c0a080a6e783e4b0",
-      "scripts/edit_page.py": "051d86de3cf800187db04d3e86a1b36367222730764eb7cee4cd2cd5f242e49e",
+      "scripts/edit_page.py": "70fad89aef34fd8daaef5e87f3f31d50da3037c7c24b5a9bd8b46ecae7eff32d",
       "scripts/pdf_export.py": "f4883cf0c915c7b064b504d0405bd18116f8f8cd8293521843c39455e720388d",
       "scripts/export_verify.py": "e792626b3ef20def2569551ccd9cd0c3d12b728c987d81ffab7cd2270c34cb34",
       "scripts/make_result.py": "90afa4d19fa733d31d42b8457366bb7aac419b11484cc6d3c103b53747309563",
       "scripts/trace_check.py": "3665775ea21270d896beb0be917b49b98610c45026383be5c4e8077c3cda7385"
     },
     "superseded_versions": [
+      "v0.7.9",
       "v0.7.8"
     ]
   }

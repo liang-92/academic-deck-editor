@@ -1,4 +1,4 @@
-# B v0.7.9 实测输出（包内可复跑，不使用包外 evidence）
+# B v0.7.10 实测输出（包内可复跑，不使用包外 evidence）
 
 ## 1. 生成纯代码夹具
 
@@ -16,7 +16,7 @@ $ python selftest/run_selftest.py --fixtures <fixtures_dir> --out <selftest_out>
 # 退出码：0；test_report.json 记录逐项结果与 determinism=true
 ```
 
-覆盖：五类场景主用例、页数上限、加密材料、1p 空 edits 导入与越界编辑不降级、12p 显式/默认 `apply_edits`、空 edits 只导入、真实回退（快照匹配/版本链）、页数偏差（6/6/7 → `status=ok` + `PAGE_COUNT_MISMATCH`，source=pptx）、隔离与 trace 形状级检查、NL 指令、图表四件套（无单位拒 `UNIT_MISSING`、显式 `%` 插入成功且四项检查全真）、页级金标准正反例、手工编辑基线对照。
+覆盖：五类场景主用例、页数上限、加密材料、1p 空 edits 导入与越界编辑不降级、12p 显式/默认 `apply_edits`、空 edits 只导入、真实回退（快照匹配/版本链）、页数偏差（6/6/7 → `status=ok` + `PAGE_COUNT_MISMATCH`，source=pptx）、隔离与 trace 形状级检查（retitle 保留原 run 字重/字体）、NL 指令、图表四件套（无单位拒 `UNIT_MISSING`、显式 `%` 插入成功且四项检查全真）、页级金标准正反例、手工编辑基线对照。
 
 ## 3. 主用例
 
@@ -55,5 +55,5 @@ $ python selftest/failure_branches.py --work <work_main> --out <failure_out>
 ```text
 $ python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep
 # 退出码 0；写入 <out>/independent_assertions.json
-# 实测：passed=10, failed=0, elapsed_seconds=17.58；failure_branches/failure_branches.json 8 类全 pass
+# 实测：passed=10, failed=0, elapsed_seconds=22.72；failure_branches/failure_branches.json 8 类全 pass
 ```

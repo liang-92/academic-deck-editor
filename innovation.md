@@ -24,6 +24,12 @@ diff 比快照不比字节，所以“只是重新保存了一次”不会被误
 
 配合 `--revert` 的自测断言（快照哈希、页数、母版哈希三项必须与原版一致），把“可回溯”从说法变成可复现的检查。
 
+## v0.7.10 更新
+
+- retitle 字重保持：`scripts/edit_page.py` 的 `rewrite()` 克隆首个非空 run 的 `a:rPr` 并在重建 run 时恢复，保留原粗体、字体、字号与颜色；显式 `size` 参数仍可覆盖字号。
+- 回归：`run_selftest.py` 新增 `retitle_title_weight_preserved`，`independent_assertions.py` 新增 `retitle_title_style`，独立比对 slide1/2/3 标题 run 的 bold/size/name；平台 `6ad-p2-explicit-edits` 页 2 标题字重与页 1/3 一致，`edit_trace.ok=true`、`shape_isolation_ok=true`。
+- 证据与口径：`examples/result_evidence.json` 升级为 `evidence_v0.7.10` 并记录当前关键文件 SHA256；`gain_report.json` 保持 `mode="starting_deck_manual_edit_baseline"`、`arm="non-agent"`、`real_agent_arm=false`、`measured_gain=0.0`。
+
 ## v0.7.9 更新
 
 - 补 5 类破损输入负例：母版 bytes 被改、非目标 shape 被改、历史 parent 错误、缺 Poppler、缺 LibreOffice；均返回结构化失败并拒绝落盘，前后目标 deck SHA256 一致、非目标 shape 字节不变。
