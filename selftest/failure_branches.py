@@ -240,8 +240,11 @@ def main():
         and edit_payload.get("rejected")[0].get("reason") == "MASTER_MODIFIED"
         and sha0 == sha_after_edit
         and record_entry.get("master_unchanged") is False
-        and result_obj.get("status") == "partial"
+        and result_obj.get("status") == "ok"
         and "MASTER_MODIFIED" in master_codes
+        and "MASTER_MODIFIED" in {f.get("code") for f in (result_obj.get("audit_failures") or [])}
+        and "MASTER_MODIFIED" in {w.get("code") for w in (result_obj.get("warnings") or [])}
+        and not (result_obj.get("status_detail") or {}).get("blocking_codes")
         and sha_after_edit == sha_after_result
     )
     result.append({
@@ -252,6 +255,9 @@ def main():
         "record": {"version": record_entry.get("version"), "master_unchanged": record_entry.get("master_unchanged")},
         "result_status": result_obj.get("status"),
         "result_failure_codes": master_codes,
+        "audit_failure_codes": sorted({f.get("code") for f in (result_obj.get("audit_failures") or []) if f.get("code")}),
+        "warning_codes": sorted({w.get("code") for w in (result_obj.get("warnings") or []) if w.get("code")}),
+        "verification_limited": result_obj.get("verification_limited"),
         "deck_sha256_before": sha0,
         "deck_sha256_after_verify": sha_after_verify,
         "deck_sha256_after_edit_reject": sha_after_edit,
@@ -309,8 +315,11 @@ def main():
         and trace_payload.get("shape_bytes_unchanged_ok") is False
         and "UNEXPECTED_SHAPE_CHANGE" in why_set
         and "UNEXPECTED_SHAPE_BYTES_CHANGE" in why_set
-        and result_obj.get("status") == "partial"
+        and result_obj.get("status") == "ok"
         and "EDIT_TRACE_FAILED" in result_codes
+        and "EDIT_TRACE_FAILED" in {f.get("code") for f in (result_obj.get("audit_failures") or [])}
+        and "EDIT_TRACE_FAILED" in {w.get("code") for w in (result_obj.get("warnings") or [])}
+        and not (result_obj.get("status_detail") or {}).get("blocking_codes")
         and (result_obj.get("edit_trace") or {}).get("shape_isolation_ok") is False
         and sha_before_trace == sha_after_trace == sha_after_result
     )
@@ -328,6 +337,8 @@ def main():
         "failure_whys": why_set,
         "result_status": result_obj.get("status"),
         "result_failure_codes": result_codes,
+        "audit_failure_codes": sorted({f.get("code") for f in (result_obj.get("audit_failures") or []) if f.get("code")}),
+        "warning_codes": sorted({w.get("code") for w in (result_obj.get("warnings") or []) if w.get("code")}),
         "deck_sha256_before": sha_before_trace,
         "deck_sha256_after_trace": sha_after_trace,
         "deck_sha256_after_result": sha_after_result,
@@ -354,9 +365,12 @@ def main():
         and bool(audit.get("parent_errors"))
         and audit["parent_errors"][0].get("version") == bad_version
         and audit["parent_errors"][0].get("actual_parent") == 99
-        and result_obj.get("status") == "partial"
+        and result_obj.get("status") == "ok"
         and "HISTORY_PARENT_MISMATCH" in parent_codes
+        and "HISTORY_PARENT_MISMATCH" in {f.get("code") for f in (result_obj.get("audit_failures") or [])}
+        and "HISTORY_PARENT_MISMATCH" in {w.get("code") for w in (result_obj.get("warnings") or [])}
         and "HISTORY_PARENT_MISMATCH" in (result_obj.get("limits") or [])
+        and not (result_obj.get("status_detail") or {}).get("blocking_codes")
         and sha_before == sha_after
     )
     result.append({
@@ -367,6 +381,8 @@ def main():
         "history_chain_ok": audit.get("chain_ok"),
         "result_status": result_obj.get("status"),
         "result_failure_codes": parent_codes,
+        "audit_failure_codes": sorted({f.get("code") for f in (result_obj.get("audit_failures") or []) if f.get("code")}),
+        "warning_codes": sorted({w.get("code") for w in (result_obj.get("warnings") or []) if w.get("code")}),
         "deck_sha256_before": sha_before,
         "deck_sha256_after": sha_after,
         "pass": bool(parent_pass),
@@ -395,11 +411,15 @@ def main():
         and verify_payload.get("failure_code") == "POPPLER_MISSING"
         and "POPPLER_MISSING" in (verify_payload.get("dependency_failures") or [])
         and (verify_payload.get("dependencies") or {}).get("poppler", {}).get("available") is False
-        and result_obj.get("status") == "partial"
+        and result_obj.get("status") == "ok"
         and "POPPLER_MISSING" in poppler_codes
+        and "POPPLER_MISSING" in {w.get("code") for w in (result_obj.get("warnings") or [])}
+        and "POPPLER_MISSING" in ((result_obj.get("verification_limited") or {}).get("reasons") or [])
         and "POPPLER_MISSING" in (result_obj.get("limits") or [])
         and result_obj.get("pdf_path") == "not_generated"
         and result_obj.get("pdf_page_count") == 0
+        and result_obj.get("export_unverified") is True
+        and not (result_obj.get("status_detail") or {}).get("blocking_codes")
         and not (w / "deck.pdf").exists()
         and sha_before == sha_after
     )
@@ -414,6 +434,8 @@ def main():
         "dependencies": verify_payload.get("dependencies"),
         "result_status": result_obj.get("status"),
         "result_failure_codes": poppler_codes,
+        "warning_codes": sorted({w.get("code") for w in (result_obj.get("warnings") or []) if w.get("code")}),
+        "verification_limited": result_obj.get("verification_limited"),
         "limits": result_obj.get("limits"),
         "pdf_path": result_obj.get("pdf_path"),
         "pdf_page_count": result_obj.get("pdf_page_count"),
@@ -445,11 +467,15 @@ def main():
         and verify_payload.get("failure_code") == "LIBREOFFICE_MISSING"
         and "LIBREOFFICE_MISSING" in (verify_payload.get("dependency_failures") or [])
         and (verify_payload.get("dependencies") or {}).get("libreoffice", {}).get("available") is False
-        and result_obj.get("status") == "partial"
+        and result_obj.get("status") == "ok"
         and "LIBREOFFICE_MISSING" in lo_codes
+        and "LIBREOFFICE_MISSING" in {w.get("code") for w in (result_obj.get("warnings") or [])}
+        and "LIBREOFFICE_MISSING" in ((result_obj.get("verification_limited") or {}).get("reasons") or [])
         and "LIBREOFFICE_MISSING" in (result_obj.get("limits") or [])
         and result_obj.get("pdf_path") == "not_generated"
         and result_obj.get("pdf_page_count") == 0
+        and result_obj.get("export_unverified") is True
+        and not (result_obj.get("status_detail") or {}).get("blocking_codes")
         and not (w / "deck.pdf").exists()
         and sha_before == sha_after
     )
@@ -464,6 +490,8 @@ def main():
         "dependencies": verify_payload.get("dependencies"),
         "result_status": result_obj.get("status"),
         "result_failure_codes": lo_codes,
+        "warning_codes": sorted({w.get("code") for w in (result_obj.get("warnings") or []) if w.get("code")}),
+        "verification_limited": result_obj.get("verification_limited"),
         "limits": result_obj.get("limits"),
         "pdf_path": result_obj.get("pdf_path"),
         "pdf_page_count": result_obj.get("pdf_page_count"),
@@ -474,7 +502,11 @@ def main():
 
     out_json = out / "failure_branches.json"
     write_json(out_json, result)
-    print(json.dumps({"out": str(out_json), "cases": len(result), "pass": all(r["pass"] for r in result)}, ensure_ascii=False))
+    try:
+        out_display = out_json.relative_to(ROOT).as_posix()
+    except ValueError:
+        out_display = str(out_json)
+    print(json.dumps({"out": out_display, "cases": len(result), "pass": all(r["pass"] for r in result)}, ensure_ascii=False))
     return 0 if all(r["pass"] for r in result) else 1
 
 

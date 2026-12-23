@@ -185,6 +185,7 @@ def evidence_items(index):
                 "id": fig["id"],
                 "number": fig["number"],
                 "asset": fig.get("asset"),
+                "asset_status": fig.get("asset_status"),
                 "page": fig["page"],
                 "caption": fig["caption"],
                 "schematic": bool(SCHEMATIC_RE.search(fig["caption"])),
@@ -193,12 +194,18 @@ def evidence_items(index):
     for tab in index["tables"]:
         if tab.get("kind") == "table_unsupported":
             continue
+        mode = tab.get("table_mode")
+        has_grid = bool(tab.get("columns") and tab.get("rows"))
+        if not (has_grid or mode == "image_crop" or mode == "text_unavailable"):
+            continue
         items.append(
             {
                 "kind": "tab",
                 "id": tab["id"],
                 "number": tab["number"],
-                "asset": None,
+                "asset": tab.get("asset"),
+                "asset_status": tab.get("asset_status"),
+                "table_mode": mode,
                 "page": tab["page"],
                 "caption": tab["caption"],
                 "schematic": False,
@@ -413,7 +420,8 @@ def _evidence_page_from_item(index, item, page_index, profile_name):
         "claim": trim(bullets[0], 34),
         "bullets": bullets[:3],
         "figure": {
-            "anchor_id": item["id"], "asset": item.get("asset"), "number": item["number"],
+            "anchor_id": item["id"], "asset": item.get("asset"), "asset_status": item.get("asset_status"),
+            "table_mode": item.get("table_mode"), "number": item["number"],
             "kind": item["kind"], "caption": item["caption"], "page": item["page"],
         },
         "anchor_ids": anchor_ids,
@@ -475,9 +483,8 @@ def enforce_coverage(index, case, profile_name, budget, pages):
         present = any((p.get("figure") or {}).get("anchor_id") == item["id"] for p in pages)
         if present:
             continue
-        # 表格必须落页（漏表=阻断 failure）；图件在页数预算允许时补页，超出预算记录为省略但不阻断。
-        if item["kind"] != "tab":
-            # 未进入槽位的图记录为省略，不强插页面改变既有页数规划（隐藏生成用例的图已在槽位内）。
+        # 表格必须落页（漏表=阻断 failure）；text_unavailable 仅保留题注，不作必需表缺失阻断。
+        if item["kind"] != "tab" or item.get("table_mode") == "text_unavailable":
             coverage["figures_omitted"].append(item["id"])
             continue
         new_page = _evidence_page_from_item(index, item, len(pages) + 1, profile_name)
@@ -506,7 +513,11 @@ def enforce_coverage(index, case, profile_name, budget, pages):
         pages[i] = pg
     # 2) 论文关键数字覆盖：优先补到表页/非 compress 目标页，保留数字来源锚点
     key_numbers = _paper_key_numbers(index)
-    compress_pages = {int(e.get("page")) for e in (case.get("edits") or []) if e.get("op") == "compress" and isinstance(e.get("page"), int)}
+    compress_pages = {
+        int(e.get("page"))
+        for e in (case.get("edits") or [])
+        if isinstance(e, dict) and e.get("op") == "compress" and isinstance(e.get("page"), int)
+    }
     for token in key_numbers:
         if any(token in _plan_text(p) for p in pages):
             continue
@@ -727,6 +738,8 @@ def render(plan, template, work, out_path, index=None):
                 table_h = min(body_h - 56, len(rows) * 28)
                 add_table(slide, rows, area_left, body_top, area_w, table_h, minor)
                 add_caption(slide, figure, area_left, area_w, minor, slide_h, note="数字取自原表，未重算")
+        elif figure and (figure.get("kind") == "tab" or figure.get("asset_status") == "unavailable_no_renderer"):
+            add_caption(slide, figure, margin, slide_w - 2 * margin, minor, slide_h, note="图像不可用，仅保留题注与来源页")
 
         footer = slide.shapes.add_textbox(pt(margin), pt(slide_h - 30), pt(slide_w - 2 * margin), pt(16))
         footer.name = "T_footer"

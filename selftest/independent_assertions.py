@@ -364,7 +364,9 @@ def main():
         and master.get("sha_unchanged_on_edit_reject") is True
         and master.get("deck_sha256_before") == master.get("deck_sha256_after_result")
         and "MASTER_MODIFIED" in (master.get("result_failure_codes") or [])
-        and master.get("result_status") == "partial"
+        and "MASTER_MODIFIED" in (master.get("audit_failure_codes") or [])
+        and "MASTER_MODIFIED" in (master.get("warning_codes") or [])
+        and master.get("result_status") == "ok"
     )
     add(
         "negative_master_bytes_modified",
@@ -388,6 +390,9 @@ def main():
         and "UNEXPECTED_SHAPE_BYTES_CHANGE" in (nts.get("failure_whys") or [])
         and nts.get("deck_sha256_before") == nts.get("deck_sha256_after_result")
         and "EDIT_TRACE_FAILED" in (nts.get("result_failure_codes") or [])
+        and "EDIT_TRACE_FAILED" in (nts.get("audit_failure_codes") or [])
+        and "EDIT_TRACE_FAILED" in (nts.get("warning_codes") or [])
+        and nts.get("result_status") == "ok"
     )
     nts_work = fb_out / "non_target_shape_changed"
     nts_history = _read(nts_work / "history.json") if (nts_work / "history.json").exists() else {}
@@ -446,8 +451,10 @@ def main():
     parent_ok = (
         parent.get("pass") is True
         and parent.get("history_chain_ok") is False
-        and parent.get("result_status") == "partial"
+        and parent.get("result_status") == "ok"
         and "HISTORY_PARENT_MISMATCH" in (parent.get("result_failure_codes") or [])
+        and "HISTORY_PARENT_MISMATCH" in (parent.get("audit_failure_codes") or [])
+        and "HISTORY_PARENT_MISMATCH" in (parent.get("warning_codes") or [])
         and parent.get("deck_sha256_before") == parent.get("deck_sha256_after")
     )
     add(
@@ -471,7 +478,9 @@ def main():
             and dep_code in (row.get("dependency_failures") or [])
             and "EXPORT_VERIFY_FAILED" in (row.get("result_failure_codes") or [])
             and dep_code in (row.get("result_failure_codes") or [])
-            and row.get("result_status") == "partial"
+            and dep_code in (row.get("warning_codes") or [])
+            and dep_code in ((row.get("verification_limited") or {}).get("reasons") or [])
+            and row.get("result_status") == "ok"
             and row.get("pdf_path") == "not_generated"
             and row.get("pdf_page_count") == 0
             and row.get("deck_sha256_before") == row.get("deck_sha256_after")

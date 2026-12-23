@@ -18,7 +18,7 @@ $ python scripts/run_pipeline.py --case examples/case_exp.json --work examples/_
 {"status": "ok", "pages": 12, "layout_changes": 12, "content_pass": true, "edits_requested": 3, "edits_applied": 3, "edits_rejected": 0, "export_ok": true, "guard": true, "errors": []}
 ```
 
-result.json 关键字段：`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diffs[0]` 指向 `diff_v1_v2.json`，`pages_from=12`、`pages_to=12`，`pages_changed=[1,2,3]`、`pass=true`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`edit_trace.ok=true`、`shape_isolation_ok=true`；`page_gold.pass_rate=1.0`（38 项检查）；`export.checks={page_count:true,fonts:true,images:true,bounds:true}`、`export.pdf_sha256=3bd383e2c0af6d908143f7872a7f99b2f893e8a8c291829bb54681be4135add8`。
+result.json 关键字段：`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source="pptx"`、`version=2`、`edits_requested=3`、`edits_applied=3`、`edits_rejected=0`、`export_ok=true`、`guard=true`、`preview_ok=true`；`page_diffs[0]` 指向 `diff_v1_v2.json`，`pages_from=12`、`pages_to=12`，`pages_changed=[1,2,3]`、`pass=true`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`edit_trace.ok=true`、`shape_isolation_ok=true`；`page_gold.pass_rate=1.0`（37 项检查）；`export.checks={page_count:true,fonts:true,images:true,bounds:true}`、`export.pdf_sha256` 由当次导出的 `deck.pdf` 实际计算并写入 `result.json`（PDF 含生成时间元数据，不在文档中固定哈希）。
 
 版面对比（`edit_log.json.layout`）：位移 0、非目标页位移 0、字号变化 0、行距变化 0、`pass=true`；压缩页只改文本长度，正文框几何与字号保持不变。
 
@@ -37,11 +37,11 @@ result.json：`status=ok`、`page_count=1`、`planned_page_count=1`、`pdf_page_
 
 ```text
 $ python scripts/baseline_compare.py --case examples/case_exp.json --work examples/_run/12p
-{"版本快照层数": 2, "history版本历史": 2, "edit_log行数": 3, "形状级隔离通过": true, "真实回退能力": true, "页级金标准通过率": 1.0, "页级金标准检查项": 38, "导出检查通过率": 1.0, "导出检查明细": {"bounds": true, "fonts": true, "images": true, "page_count": true}, "页数": 12, ...}
+{"版本快照层数": 2, "history版本历史": 2, "edit_log行数": 3, "形状级隔离通过": true, "真实回退能力": true, "页级金标准通过率": 1.0, "页级金标准检查项": 37, "导出检查通过率": 1.0, "导出检查明细": {"bounds": true, "fonts": true, "images": true, "page_count": true}, "页数": 12, ...}
 {"gain_report": ".../baseline/gain_report.json"}
 ```
 
-对照产物 `manual_baseline.pptx`、`manual_baseline_raw.json`（基线与技能逐页文本、哈希与 meta）和 `gain_report.json`：版本快照 0→2、history 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→38（通过率 1.0→1.0）、导出四查 1.0→1.0。
+对照产物 `manual_baseline.pptx`、`manual_baseline_raw.json`（基线与技能逐页文本、哈希与 meta）和 `gain_report.json`：版本快照 0→2、history 0→2、edit_log 0→3、形状级隔离 false→true、真实回退 false→true、页级金标准检查项 17→37（通过率 1.0→1.0）、导出四查 1.0→1.0。
 
 ## 失败分支
 
@@ -66,10 +66,10 @@ $ python selftest/failure_branches.py --work examples/_run/12p --out examples/_r
 ```text
 $ python selftest/make_fixtures.py --out selftest/_fixtures
 $ python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest
-{"passed": 17, "failed": 0, "determinism": true}
+{"passed": 19, "failed": 0, "determinism": true}
 ```
 
-若 `selftest/_fixtures` 不存在，`run_selftest.py` 会自动调用 `make_fixtures.py --out <fixtures>` 补齐夹具（报告 `fixtures.generated=true`）；生成失败输出 `FIXTURES_MISSING` / `FIXTURES_GENERATE_FAILED` / `FIXTURES_INCOMPLETE` 的 JSON 并返回 1。自测断言顶层 `page_count_source=="pptx"` 且等于实际最终 PPTX 页数，`planned_page_count` 与 `pdf_page_count` 分列；页数偏差时 `page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、记 `PAGE_COUNT_MISMATCH`、主状态保持 ok；合成计划 8/成稿 7 记 `PAGE_COUNT_PLAN_VARIANCE`。自测另覆盖真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位成功且四项全真）、页级金标准正反例与手工编辑基线对照。失败分支复跑：`python selftest/failure_branches.py --work <12p work> --out selftest/_run/failure_branches`，输出 8 类全 pass；独立复核 `python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep`，输出 `passed=10, failed=0`。
+若 `selftest/_fixtures` 不存在，`run_selftest.py` 会自动调用 `make_fixtures.py --out <fixtures>` 补齐夹具（报告 `fixtures.generated=true`）；生成失败输出 `FIXTURES_MISSING` / `FIXTURES_GENERATE_FAILED` / `FIXTURES_INCOMPLETE` 的 JSON 并返回 1。自测断言顶层 `page_count_source=="pptx"` 且等于实际最终 PPTX 页数，`planned_page_count` 与 `pdf_page_count` 分列；页数偏差时 `page_count=6`、`planned_page_count=6`、`pdf_page_count=7`、记 `PAGE_COUNT_MISMATCH`、主状态保持 ok；合成计划 8/成稿 7 记 `PAGE_COUNT_PLAN_VARIANCE`。自测另覆盖真实回退（快照匹配/版本链）、形状级隔离、图表四件套（无单位拒 `UNIT_MISSING`/显式单位成功且四项全真）、页级金标准正反例、手工编辑基线对照与证据包内一致自检（`examples/result_evidence.json` 无外部绝对路径、`package_internal=true`、`key_file_sha256` 全匹配）。失败分支复跑：`python selftest/failure_branches.py --work <12p work> --out selftest/_run/failure_branches`，输出 8 类全 pass；独立复核 `python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep`，输出 `passed=10, failed=0`。
 
 ## 合规复跑
 

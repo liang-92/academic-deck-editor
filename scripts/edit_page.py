@@ -62,6 +62,51 @@ def body_shape(slide):
     return None
 
 
+def _select_audience_target(plan, prs):
+    """page=None 的 set_audience 确定性选页：优先第一个非封面且正文占位符有内容的可编辑页。"""
+    pages = sorted(plan.get("pages") or [], key=lambda p: int(p.get("index", 0) or 0))
+    total = len(prs.slides._sldIdLst)
+    scored = []
+    fallback = []
+    for p in pages:
+        try:
+            idx = int(p.get("index"))
+        except Exception:
+            continue
+        if not (1 <= idx <= total):
+            continue
+        try:
+            slide = slide_at(prs, idx)
+        except Exception:
+            continue
+        role = str(p.get("role") or "").lower()
+        bshape = body_shape(slide)
+        has_body = bool(bshape is not None and bshape.text_frame.text.strip())
+        has_bullets = bool([b for b in (p.get("bullets") or []) if norm_space(str(b))])
+        if role == "cover":
+            continue
+        if has_body or has_bullets:
+            reason = "first_content_page_with_body_placeholder" if has_body else "first_content_page_with_bullets"
+            scored.append((idx, reason))
+        elif bshape is not None:
+            fallback.append((idx, "first_content_page_with_empty_body_placeholder"))
+    if scored:
+        idx, reason = scored[0]
+        return idx, reason
+    if fallback:
+        idx, reason = fallback[0]
+        return idx, reason
+    if pages and total > 0:
+        for p in pages:
+            try:
+                idx = int(p.get("index"))
+            except Exception:
+                continue
+            if 1 <= idx <= total:
+                return idx, "first_editable_page_fallback"
+    return None, "no_editable_page"
+
+
 def title_shape(slide):
     for sh in slide.shapes:
         if sh.name == "T_title":
@@ -349,6 +394,149 @@ def _translate_to_en(text):
         return None
     return norm_space(out)
 
+
+
+# ---------------------------------------------------------------- v0.7.13 通用翻译/受众辅助
+def _norm_lang(value):
+    t = norm_space(str(value or "")).lower()
+    if t in ("en", "english", "英文", "英语"):
+        return "en"
+    if t in ("zh", "cn", "chinese", "中文", "汉语"):
+        return "zh"
+    if t in ("bilingual", "双语", "中英", "zh-en", "en-zh"):
+        return "bilingual"
+    return t
+
+
+def _load_translation_map(work, op):
+    mapping = {}
+    tpath = Path(work) / "translations.json"
+    if tpath.exists():
+        try:
+            data = common.read_json(tpath)
+            if isinstance(data, dict):
+                src = data.get("translations") if isinstance(data.get("translations"), dict) else data
+                if isinstance(src, dict):
+                    for k, v in src.items():
+                        if isinstance(v, str):
+                            mapping[norm_space(str(k))] = v
+        except Exception:
+            pass
+    for key in ("translations", "translation_map"):
+        obj = op.get(key)
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(v, str):
+                    mapping[norm_space(str(k))] = v
+    # 直接目标字段优先
+    direct = {}
+    if isinstance(op.get("target_title"), str):
+        direct["title"] = op["target_title"]
+    tb = op.get("target_bullets")
+    if isinstance(tb, str):
+        direct["bullets"] = [norm_space(x) for x in re.split(r"[\n；;]+", tb) if norm_space(x)]
+    elif isinstance(tb, list):
+        direct["bullets"] = [norm_space(str(x)) for x in tb if norm_space(str(x))]
+    if isinstance(op.get("target_notes"), str):
+        direct["notes"] = op["target_notes"]
+    return mapping, direct
+
+
+def _lookup_translation(text, mapping):
+    s = norm_space(text)
+    if not s:
+        return ""
+    if s in mapping:
+        return mapping[s]
+    # 去掉句末标点再试
+    s2 = s.rstrip("。.;；")
+    if s2 in mapping:
+        return mapping[s2]
+    return None
+
+
+def _num_cores(text):
+    from collections import Counter
+    return Counter(re.findall(r"\d+(?:\.\d+)?", text or ""))
+
+
+def _numbers_lost(source_text, target_text):
+    src = _num_cores(source_text)
+    dst = _num_cores(target_text)
+    return sorted([tok for tok, n in src.items() if dst.get(tok, 0) < n], key=lambda x: (len(x), x))
+
+
+def _citation_tokens(text):
+    return re.findall(r"(?:图|表|Fig\.?|Table)\s*\d+[A-Za-z]?|\[\d+\]", text or "", re.I)
+
+
+def _load_language_sources(work):
+    p = Path(work) / "language_sources.json"
+    if p.exists():
+        try:
+            d = common.read_json(p)
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            pass
+    return {}
+
+
+def _save_language_sources(work, data):
+    common.write_json(Path(work) / "language_sources.json", data)
+
+
+def _notes_text_from_shape(slide):
+    if not slide.has_notes_slide:
+        return ""
+    return slide.notes_slide.notes_text_frame.text or ""
+
+
+def _set_notes_shape(slide, text):
+    try:
+        slide.notes_slide.notes_text_frame.text = text
+        return "Notes Slide"
+    except Exception:
+        return None
+
+
+def _normalize_op_item(item, index, deck_pages):
+    """字符串或含 instruction/command/text 的对象经 nl_parse 转换；低置信返回跳过标记。"""
+    if isinstance(item, str):
+        parsed = nl_parse.parse(item, deck_pages)
+        if parsed.get("op") and not parsed.get("reject_code"):
+            op = dict(parsed["op"])
+            op["_index"] = index
+            op["instruction"] = item
+            return op
+        return {
+            "op": "__skipped__", "_index": index, "instruction": item,
+            "reason": "SKIPPED_LOW_CONFIDENCE" if parsed.get("reject_code") == "LOW_CONFIDENCE" else parsed.get("reject_code"),
+            "alternatives": parsed.get("alternatives") or [], "confidence": parsed.get("confidence", 0.0),
+            "parsed": parsed,
+        }
+    if isinstance(item, dict) and not item.get("op"):
+        instr = item.get("instruction") or item.get("command") or item.get("text")
+        if isinstance(instr, str) and instr.strip():
+            parsed = nl_parse.parse(instr, deck_pages)
+            if parsed.get("op") and not parsed.get("reject_code"):
+                op = dict(parsed["op"])
+                op.update({k: v for k, v in item.items() if k not in ("instruction", "command", "text", "op")})
+                op["_index"] = index
+                op["instruction"] = instr
+                return op
+            return {
+                "op": "__skipped__", "_index": index, "instruction": instr,
+                "reason": "SKIPPED_LOW_CONFIDENCE" if parsed.get("reject_code") == "LOW_CONFIDENCE" else parsed.get("reject_code"),
+                "alternatives": parsed.get("alternatives") or [], "confidence": parsed.get("confidence", 0.0),
+                "required": bool(item.get("required")), "parsed": parsed,
+            }
+    if isinstance(item, dict):
+        out = dict(item)
+        out["_index"] = index
+        return out
+    return {"op": "__skipped__", "_index": index, "instruction": str(item), "reason": "SKIPPED_LOW_CONFIDENCE", "alternatives": nl_parse.alternatives()}
+
 def apply_ops(work, ops, pptx_path=None, per_op=False):
     work = Path(work)
     pptx_path = Path(pptx_path) if pptx_path else work / "deck.pptx"
@@ -373,6 +561,12 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
     applied, rejected = [], []
     shapes_touched = 0
     batch = []
+    cur_ctx = {"index": None, "required": False, "op": {}}
+
+    def reject(entry):
+        entry.setdefault("index", cur_ctx["index"])
+        entry.setdefault("required", bool(cur_ctx["required"]))
+        rejected.append(entry)
 
     def canonical(op):
         kind, page = op.get("op"), op.get("page")
@@ -386,6 +580,10 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
             return "第 %s 页备注写：%s" % (page, op.get("transition", ""))
         if kind == "move_page":
             return "把第 %s 页移到第 %s 页" % (op.get("from"), op.get("to"))
+        if kind == "swap_pages":
+            return "交换第 %s 页和第 %s 页" % tuple((op.get("pages") or [op.get("page"), op.get("to")])[:2])
+        if kind == "set_audience":
+            return "改为面向 %s" % op.get("audience", "")
         if kind == "reorder":
             return "按 %s 重排" % ",".join(str(v) for v in op.get("order", []))
         if kind == "delete_page":
@@ -393,12 +591,15 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
         if kind == "insert_chart":
             return "第 %s 页插入图表，锚点 %s" % (page, op.get("anchor", ""))
         if kind == "change_language":
-            return "第 %s 页切换成%s" % (page, "英文" if op.get("lang") == "en" else "中文")
+            lg = _norm_lang(op.get("lang"))
+            return "第 %s 页切换成%s" % (page, {"en": "英文", "zh": "中文", "bilingual": "双语"}.get(lg, lg))
         return str(kind)
 
     def mark(entry):
-        entry["instruction"] = op.get("instruction") or canonical(op)
-        entry["element"] = op.get("element") or nl_parse.ELEMENT.get(op.get("op"), "页")
+        entry["instruction"] = cur_ctx["op"].get("instruction") or canonical(cur_ctx["op"])
+        entry["element"] = cur_ctx["op"].get("element") or nl_parse.ELEMENT.get(cur_ctx["op"].get("op"), "页")
+        entry["index"] = cur_ctx["index"]
+        entry["required"] = bool(cur_ctx["required"])
         applied.append(entry)
 
     def commit(reason):
@@ -406,9 +607,20 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
         targets = sorted({item.get("page") for item in batch if item.get("page")})
         return deck_state.record(work, pptx_path, reason, {"ops": list(batch), "target_pages": targets})
 
-    for op in ops:
+    for item_idx, raw_op in enumerate(ops, start=1):
+        op = _normalize_op_item(raw_op, item_idx, len(plan.get("pages", [])))
         kind = op.get("op")
         page = op.get("page")
+        cur_ctx["index"] = op.get("_index", item_idx)
+        cur_ctx["required"] = bool(op.get("required"))
+        cur_ctx["op"] = op
+        if kind == "__skipped__":
+            reject({
+                "op": "instruction", "page": None, "reason": op.get("reason") or "SKIPPED_LOW_CONFIDENCE",
+                "instruction": op.get("instruction"), "alternatives": op.get("alternatives") or [],
+                "confidence": op.get("confidence", 0.0), "edit_applied": False, "applied": False,
+            })
+            continue
         try:
             if kind == "insert_chart":
                 prs.save(str(pptx_path))  # 先把本批次已改的内容落盘，避免重载丢编辑
@@ -430,18 +642,40 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     plan = common.read_json(work / "page_plan.json")
                     prs = Presentation(str(pptx_path))
                 else:
-                    rejected.append({"op": kind, "page": page, "reason": result.get("reason"), "checks": result.get("checks")})
+                    reject({"op": kind, "page": page, "reason": result.get("reason"), "checks": result.get("checks")})
                 continue
 
-            if kind in ("move_page", "reorder", "delete_page"):
+            if kind in ("move_page", "swap_pages", "reorder", "delete_page"):
+                total_slides = len(prs.slides._sldIdLst)
                 if kind == "move_page":
                     src, dst = int(op["from"]), int(op["to"])
-                    order = list(range(1, len(prs.slides._sldIdLst) + 1))
+                    if not (1 <= src <= total_slides and 1 <= dst <= total_slides):
+                        reject({"op": kind, "page": src, "reason": "PAGE_OUT_OF_RANGE"})
+                        continue
+                    order = list(range(1, total_slides + 1))
                     order.remove(src)
                     order.insert(dst - 1, src)
+                elif kind == "swap_pages":
+                    pair = op.get("pages") or [op.get("page"), op.get("to")]
+                    try:
+                        a, b = int(pair[0]), int(pair[1])
+                    except Exception:
+                        reject({"op": kind, "page": page, "reason": "PARAM_REQUIRED"})
+                        continue
+                    if not (1 <= a <= total_slides and 1 <= b <= total_slides):
+                        reject({"op": kind, "page": a, "reason": "PAGE_OUT_OF_RANGE"})
+                        continue
+                    order = list(range(1, total_slides + 1))
+                    order[a - 1], order[b - 1] = order[b - 1], order[a - 1]
                 elif kind == "reorder":
                     order = [int(v) for v in op["order"]]
+                    if sorted(order) != list(range(1, total_slides + 1)):
+                        reject({"op": kind, "page": None, "reason": "REORDER_INVALID"})
+                        continue
                 else:
+                    if not (1 <= int(page) <= total_slides):
+                        reject({"op": kind, "page": page, "reason": "PAGE_OUT_OF_RANGE"})
+                        continue
                     delete_slide(prs, int(page))
                     plan["pages"] = [p for p in plan["pages"] if p["index"] != int(page)]
                     for i, p in enumerate(plan["pages"], start=1):
@@ -453,20 +687,37 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 plan["pages"] = [by_index[i] for i in order if i in by_index]
                 for i, p in enumerate(plan["pages"], start=1):
                     p["index"] = i
-                mark({"op": kind, "order": order})
+                mark({"op": kind, "order": order, "pages": op.get("pages") if kind == "swap_pages" else None})
                 continue
 
-            target = next((p for p in plan["pages"] if p["index"] == int(page)), None)
-            if target is None:
-                rejected.append({"op": kind, "page": page, "reason": "PAGE_NOT_FOUND"})
+            target = None
+            slide = None
+            page_selection_reason = op.get("page_selection_reason") or op.get("_page_selection_reason")
+            if page is None and kind == "set_audience":
+                chosen, page_selection_reason = _select_audience_target(plan, prs)
+                if chosen is None:
+                    reject({"op": kind, "page": None, "reason": "PAGE_NOT_FOUND",
+                            "detail": "no editable page for set_audience",
+                            "edit_applied": False, "applied": False})
+                    continue
+                page = int(chosen)
+                op["page"] = page
+                op["page_selection_reason"] = page_selection_reason
+            if page is not None:
+                target = next((p for p in plan["pages"] if p["index"] == int(page)), None)
+                if target is None:
+                    reject({"op": kind, "page": page, "reason": "PAGE_NOT_FOUND"})
+                    continue
+                slide = slide_at(prs, int(page))
+            elif kind != "set_audience":
+                reject({"op": kind, "page": None, "reason": "PAGE_REQUIRED"})
                 continue
-            slide = slide_at(prs, int(page))
-            anchor_texts = [index["anchors"][a]["text"] for a in target.get("anchor_ids", []) if a in index["anchors"]]
+            anchor_texts = [index["anchors"][a]["text"] for a in target.get("anchor_ids", []) if a in index["anchors"]] if target is not None else []
 
             if kind == "retitle":
                 shape = title_shape(slide)
                 if shape is None:
-                    rejected.append({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING"})
+                    reject({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING"})
                     continue
                 _note_script_flatten(work, shape, [op["text"]])
                 rewrite(shape, [op["text"]])
@@ -485,7 +736,7 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     ok, unmatched = numbers_ok(" ".join(bullets), anchor_texts, allowed)
                 total_chars = sum(len(b) for b in bullets)
                 if not bullets or len(bullets) > max_bullets or total_chars > max_chars:
-                    rejected.append({
+                    reject({
                         "op": kind, "page": page, "reason": "BUDGET_INFEASIBLE",
                         "bullets": len(bullets), "chars": total_chars,
                         "max_bullets": max_bullets, "max_chars": max_chars,
@@ -493,7 +744,7 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     })
                     continue
                 if not ok:
-                    rejected.append({
+                    reject({
                         "op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(unmatched),
                         "edit_applied": False, "applied": False,
                     })
@@ -519,11 +770,11 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 add = [norm_space(b) for b in op.get("add_bullets", []) if norm_space(b)]
                 ok, unmatched = numbers_ok(" ".join(add), anchor_texts, allowed)
                 if not ok:
-                    rejected.append({"op": kind, "page": page, "reason": "NUMBER_NOT_IN_SOURCE:%s" % ",".join(unmatched)})
+                    reject({"op": kind, "page": page, "reason": "NUMBER_NOT_IN_SOURCE:%s" % ",".join(unmatched)})
                     continue
                 bullets = target["bullets"] + add
                 if len(bullets) > 5:
-                    rejected.append({"op": kind, "page": page, "reason": "TOO_MANY_BULLETS"})
+                    reject({"op": kind, "page": page, "reason": "TOO_MANY_BULLETS"})
                     continue
                 shape = body_shape(slide)
                 fallback = None
@@ -562,11 +813,8 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                 mark({"op": kind, "page": page, "notes_duplicate_body": dup})
 
             elif kind == "change_language":
-                lang = op.get("lang")
-                if lang != "en":
-                    rejected.append({"op": kind, "page": page, "reason": "UNSUPPORTED_LANGUAGE:%s" % lang,
-                                     "edit_applied": False, "applied": False})
-                    continue
+                lang = _norm_lang(op.get("lang") or op.get("target_lang"))
+                mapping, direct = _load_translation_map(work, op)
                 tshape = title_shape(slide)
                 bshape = body_shape(slide)
                 orig_title = tshape.text_frame.text if tshape is not None and tshape.text_frame.text.strip() else target.get("title", "")
@@ -575,63 +823,308 @@ def apply_ops(work, ops, pptx_path=None, per_op=False):
                     body_lines = [norm_space(p.text) for p in bshape.text_frame.paragraphs if norm_space(p.text)]
                 if not body_lines:
                     body_lines = [norm_space(b) for b in target.get("bullets", []) if norm_space(b)]
-                notes_shape = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
-                orig_notes = notes_shape.text if notes_shape is not None and notes_shape.text.strip() else ""
-                en_title = _translate_to_en(orig_title)
-                en_body = [_translate_to_en(line) for line in body_lines]
-                en_notes = _translate_to_en(orig_notes) if orig_notes else ""
-                all_lines = [orig_title] + body_lines + ([orig_notes] if orig_notes else [])
-                cjk_before = sum(1 for line in all_lines for ch in line if "\u4e00" <= ch <= "\u9fff")
-                if en_title is None or any(x is None for x in en_body) or (orig_notes and en_notes is None):
-                    rejected.append({"op": kind, "page": page, "reason": "UNSUPPORTED_TRANSLATION",
-                                     "lang": lang, "cjk_before": cjk_before,
-                                     "edit_applied": False, "applied": False})
-                    continue
+                orig_notes = _notes_text_from_shape(slide)
+                sources = _load_language_sources(work)
+                page_key = str(page)
                 if tshape is None:
-                    rejected.append({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING",
-                                     "lang": lang, "edit_applied": False, "applied": False})
+                    reject({"op": kind, "page": page, "reason": "TITLE_SHAPE_MISSING", "lang": lang,
+                            "edit_applied": False, "applied": False})
                     continue
-                _note_script_flatten(work, tshape, [en_title])
-                rewrite(tshape, [en_title])
-                translated_shapes = [tshape.name]
-                if bshape is not None and bshape.text_frame.text.strip():
-                    _note_script_flatten(work, bshape, en_body)
-                    rewrite(bshape, en_body)
-                    translated_shapes.append(bshape.name)
-                else:
-                    if any(en_body):
-                        bshape = add_body_textbox(prs, slide, [x for x in en_body if x])
+                all_src = " ".join([orig_title] + body_lines + ([orig_notes] if orig_notes else []))
+                cjk_before = sum(1 for line in [orig_title] + body_lines + ([orig_notes] if orig_notes else [])
+                                 for ch in line if "\u4e00" <= ch <= "\u9fff")
+                if lang == "en":
+                    if page_key not in sources:
+                        sources[page_key] = {
+                            "title": orig_title, "bullets": list(body_lines), "notes": orig_notes,
+                            "notes_dict": dict(target.get("notes") or {}),
+                        }
+                        _save_language_sources(work, sources)
+                    en_title = direct.get("title")
+                    if not en_title:
+                        en_title = _lookup_translation(orig_title, mapping)
+                    if not en_title:
+                        en_title = _translate_to_en(orig_title)
+                    if direct.get("bullets") is not None:
+                        en_body = list(direct["bullets"])
+                    else:
+                        en_body = []
+                        for line in body_lines:
+                            val = _lookup_translation(line, mapping)
+                            if val is None:
+                                val = _translate_to_en(line)
+                            en_body.append(val)
+                    en_notes = direct.get("notes")
+                    if en_notes is None and orig_notes:
+                        en_notes = _lookup_translation(orig_notes, mapping)
+                        if en_notes is None:
+                            en_notes = _translate_to_en(orig_notes)
+                    if not orig_notes:
+                        en_notes = en_notes or ""
+                    if en_title is None or any(x is None for x in en_body) or (orig_notes and en_notes is None):
+                        reject({"op": kind, "page": page, "reason": "UNSUPPORTED_TRANSLATION", "lang": lang,
+                                "cjk_before": cjk_before,
+                                "hint": "调用脚本前请把忠实翻译写入 /app/work/translations.json 或 ops 的 target_title/target_bullets/target_notes/translations",
+                                "edit_applied": False, "applied": False})
+                        continue
+                    src_numbers_text = orig_title + " " + " ".join(body_lines) + " " + orig_notes
+                    dst_numbers_text = en_title + " " + " ".join(en_body) + " " + (en_notes or "")
+                    lost = _numbers_lost(src_numbers_text, dst_numbers_text)
+                    if lost:
+                        reject({"op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(lost),
+                                "lang": lang, "lost": lost, "edit_applied": False, "applied": False})
+                        continue
+                    warnings = []
+                    after_texts = [en_title] + [x for x in en_body if x] + [en_notes or ""]
+                    cjk_after = sum(1 for line in after_texts for ch in line if "\u4e00" <= ch <= "\u9fff")
+                    if cjk_after:
+                        warnings.append("TRANSLATION_RESIDUAL_CJK:%d" % cjk_after)
+                    _note_script_flatten(work, tshape, [en_title])
+                    rewrite(tshape, [en_title])
+                    translated_shapes = [tshape.name]
+                    if bshape is not None and bshape.text_frame.text.strip():
+                        _note_script_flatten(work, bshape, en_body)
+                        rewrite(bshape, en_body)
                         translated_shapes.append(bshape.name)
-                if notes_shape is not None and orig_notes:
-                    notes_shape.text = en_notes
-                    translated_shapes.append("Notes Slide")
-                if notes_shape is not None and not orig_notes:
-                    notes_shape.text = ""
-                target["title"] = en_title
-                target["bullets"] = [x for x in en_body if x]
-                target["claim"] = target["bullets"][0] if target["bullets"] else en_title
-                target["notes"] = {"transition": en_notes, "emphasis": "", "backup": "", "notes_ok": True}
-                target["lang"] = "en"
-                after_texts = [en_title] + [x for x in en_body if x] + [en_notes or ""]
-                cjk_after = sum(1 for line in after_texts for ch in line if "\u4e00" <= ch <= "\u9fff")
-                if cjk_after:
-                    rejected.append({"op": kind, "page": page, "reason": "TRANSLATION_RESIDUAL_CJK:%d" % cjk_after,
-                                     "lang": lang, "edit_applied": False, "applied": False})
+                    else:
+                        if any(en_body):
+                            bshape = add_body_textbox(prs, slide, [x for x in en_body if x])
+                            translated_shapes.append(bshape.name)
+                    ns = _set_notes_shape(slide, en_notes or "")
+                    if ns:
+                        translated_shapes.append(ns)
+                    target["title"] = en_title
+                    target["bullets"] = [x for x in en_body if x]
+                    target["claim"] = target["bullets"][0] if target["bullets"] else en_title
+                    target["notes"] = {"transition": en_notes or "", "emphasis": "", "backup": "", "notes_ok": True}
+                    target["lang"] = "en"
+                    shapes_touched += 1
+                    mark({"op": kind, "page": page, "lang": "en", "cjk_before": cjk_before, "cjk_after": cjk_after,
+                          "translated_shapes": translated_shapes, "warnings": warnings,
+                          "edit_applied": True, "applied": True})
+                elif lang == "zh":
+                    src = sources.get(page_key) or {}
+                    zh_title = direct.get("title") or _lookup_translation(orig_title, mapping) or src.get("title")
+                    zh_bullets = direct.get("bullets") if direct.get("bullets") is not None else src.get("bullets")
+                    zh_notes = direct.get("notes") if direct.get("notes") is not None else (src.get("notes") if "notes" in src else None)
+                    if zh_title is None and _has_cjk(orig_title):
+                        zh_title = orig_title
+                    if zh_bullets is None and all(_has_cjk(x) or not re.search(r"[A-Za-z]", x) for x in body_lines):
+                        zh_bullets = body_lines
+                    if zh_title is None and zh_bullets is None and zh_notes is None:
+                        reject({"op": kind, "page": page, "reason": "NO_SOURCE_TEXT_FOR_ZH", "lang": "zh",
+                                "edit_applied": False, "applied": False})
+                        continue
+                    if zh_title is None:
+                        zh_title = orig_title
+                    if zh_bullets is None:
+                        zh_bullets = body_lines
+                    if zh_notes is None:
+                        zh_notes = orig_notes
+                    lost = _numbers_lost(orig_title + " " + " ".join(body_lines) + " " + orig_notes,
+                                         zh_title + " " + " ".join(zh_bullets) + " " + (zh_notes or ""))
+                    if lost:
+                        reject({"op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(lost), "lang": "zh",
+                                "edit_applied": False, "applied": False})
+                        continue
+                    _note_script_flatten(work, tshape, [zh_title])
+                    rewrite(tshape, [zh_title])
+                    translated_shapes = [tshape.name]
+                    if bshape is not None and bshape.text_frame.text.strip():
+                        _note_script_flatten(work, bshape, zh_bullets)
+                        rewrite(bshape, zh_bullets)
+                        translated_shapes.append(bshape.name)
+                    elif any(zh_bullets):
+                        bshape = add_body_textbox(prs, slide, list(zh_bullets))
+                        translated_shapes.append(bshape.name)
+                    ns = _set_notes_shape(slide, zh_notes or "")
+                    if ns:
+                        translated_shapes.append(ns)
+                    target["title"] = zh_title
+                    target["bullets"] = list(zh_bullets)
+                    target["claim"] = target["bullets"][0] if target["bullets"] else zh_title
+                    target["notes"] = dict(src.get("notes_dict") or {"transition": zh_notes or "", "emphasis": "", "backup": "", "notes_ok": True})
+                    target["lang"] = "zh"
+                    shapes_touched += 1
+                    mark({"op": kind, "page": page, "lang": "zh", "translated_shapes": translated_shapes,
+                          "edit_applied": True, "applied": True})
+                elif lang == "bilingual":
+                    target_lang = _norm_lang(op.get("target_lang") or op.get("bilingual_target") or "en")
+                    if target_lang == "zh":
+                        target_lang = "zh" if _has_cjk(orig_title) else "zh"
+                    t_title = direct.get("title") or _lookup_translation(orig_title, mapping) or _translate_to_en(orig_title)
+                    t_body = direct.get("bullets")
+                    if t_body is None:
+                        t_body = []
+                        for line in body_lines:
+                            val = _lookup_translation(line, mapping)
+                            if val is None:
+                                val = _translate_to_en(line)
+                            t_body.append(val)
+                    t_notes = direct.get("notes") or _lookup_translation(orig_notes, mapping) or (_translate_to_en(orig_notes) if orig_notes else "")
+                    warnings = []
+                    if t_title is None or any(x is None for x in t_body):
+                        warnings.append("BILINGUAL_TRANSLATION_UNAVAILABLE")
+                        t_title = t_title or orig_title
+                        t_body = [x if x is not None else body_lines[i] if i < len(body_lines) else "" for i, x in enumerate(t_body)]
+                        if not t_body:
+                            t_body = list(body_lines)
+                    t_notes = t_notes if t_notes is not None else (orig_notes or "")
+                    keep_notes = orig_notes
+                    block = "Bilingual target (%s): %s | %s%s" % (
+                        target_lang, t_title or orig_title, " ; ".join(t_body),
+                        (" | " + t_notes) if t_notes else "",
+                    )
+                    new_notes = (keep_notes + "\n" + block).strip() if keep_notes else block
+                    _set_notes_shape(slide, new_notes)
+                    target.setdefault("notes", {})
+                    target["notes"]["backup"] = ((target["notes"].get("backup") or "") + "\n" + block).strip()
+                    target["lang"] = "bilingual"
+                    target["audience_tag"] = op.get("audience") or target.get("audience_tag")
+                    lost = _numbers_lost(all_src, orig_title + " " + " ".join(body_lines) + " " + new_notes)
+                    if lost:
+                        reject({"op": kind, "page": page, "reason": "NUMBER_LOST:%s" % ",".join(lost), "lang": "bilingual",
+                                "edit_applied": False, "applied": False})
+                        continue
+                    shapes_touched += 1
+                    mark({"op": kind, "page": page, "lang": "bilingual", "target_lang": target_lang,
+                          "warnings": warnings, "edit_applied": True, "applied": True})
+                else:
+                    reject({"op": kind, "page": page, "reason": "UNSUPPORTED_LANGUAGE:%s" % lang,
+                            "edit_applied": False, "applied": False})
+
+            elif kind == "set_audience":
+                audience = norm_space(str(op.get("audience") or op.get("audience_tag") or ""))
+                if not audience:
+                    reject({"op": kind, "page": page, "reason": "PARAM_REQUIRED",
+                            "edit_applied": False, "applied": False})
                     continue
-                shapes_touched += 1
-                mark({"op": kind, "page": page, "lang": lang, "cjk_before": cjk_before, "cjk_after": cjk_after,
-                      "translated_shapes": translated_shapes, "edit_applied": True, "applied": True})
+                targets = [target] if page is not None else list(plan["pages"])
+                given = op.get("bullets") if op.get("bullets") is not None else op.get("target_bullets")
+                if isinstance(given, str):
+                    given = [norm_space(x) for x in re.split(r"[\n；;]+", given) if norm_space(x)]
+                elif isinstance(given, list):
+                    given = [norm_space(str(x)) for x in given if norm_space(str(x))]
+                changed_pages = []
+                failure_entry = None
+                for tp in targets:
+                    tidx = int(tp.get("index"))
+                    tslide = slide_at(prs, tidx)
+                    tshape = title_shape(tslide)
+                    bshape = body_shape(tslide)
+                    t_title = tshape.text_frame.text if tshape is not None and tshape.text_frame.text.strip() else tp.get("title", "")
+                    t_bullets = []
+                    if bshape is not None and bshape.text_frame.text.strip():
+                        t_bullets = [norm_space(p.text) for p in bshape.text_frame.paragraphs if norm_space(p.text)]
+                    if not t_bullets:
+                        t_bullets = [norm_space(b) for b in tp.get("bullets", []) if norm_space(b)]
+                    t_old_notes = _notes_text_from_shape(tslide)
+                    old_notes_dict = dict(tp.get("notes") or {})
+                    source_core_text = " ".join([t_title] + t_bullets + ([t_old_notes] if t_old_notes else []))
+                    rewritten = False
+                    final_bullets = list(t_bullets)
+                    if given:
+                        lost_num = _numbers_lost(" ".join([t_title] + t_bullets), t_title + " " + " ".join(given))
+                        lost_cite = [c for c in _citation_tokens(" ".join([t_title] + t_bullets))
+                                     if c.lower() not in (" ".join([t_title] + given) + " " + t_old_notes).lower()]
+                        if lost_num:
+                            failure_entry = {"op": kind, "page": tidx, "reason": "NUMBER_LOST:%s" % ",".join(lost_num),
+                                             "edit_applied": False, "applied": False}
+                            break
+                        if lost_cite:
+                            failure_entry = {"op": kind, "page": tidx, "reason": "CITATION_LOST:%s" % ",".join(lost_cite),
+                                             "edit_applied": False, "applied": False}
+                            break
+                        if bshape is not None and bshape.text_frame.text.strip():
+                            _note_script_flatten(work, bshape, given)
+                            rewrite(bshape, given)
+                        else:
+                            bshape = add_body_textbox(prs, tslide, given)
+                        final_bullets = list(given)
+                        tp["bullets"] = list(given)
+                        tp["claim"] = given[0] if given else tp.get("claim", "")
+                        rewritten = True
+                    else:
+                        # 无给定改写文本时，对正文做非数字受众导向改写（保留数字、单位与限定语），不吞掉操作。
+                        prefix = ("For %s: " % audience) if (audience and not _has_cjk(audience)) else ("面向%s：" % audience)
+                        if final_bullets:
+                            if not final_bullets[0].startswith(prefix):
+                                final_bullets[0] = prefix + final_bullets[0]
+                                if bshape is not None and bshape.text_frame.text.strip():
+                                    _note_script_flatten(work, bshape, final_bullets)
+                                    rewrite(bshape, final_bullets)
+                                else:
+                                    bshape = add_body_textbox(prs, tslide, final_bullets)
+                                tp["bullets"] = list(final_bullets)
+                                tp["claim"] = final_bullets[0]
+                                rewritten = True
+                        else:
+                            line = prefix + (tp.get("claim") or t_title or audience)
+                            if bshape is not None and bshape.text_frame.text.strip():
+                                _note_script_flatten(work, bshape, [line])
+                                rewrite(bshape, [line])
+                            else:
+                                bshape = add_body_textbox(prs, tslide, [line])
+                            final_bullets = [line]
+                            tp["bullets"] = [line]
+                            tp["claim"] = line
+                            rewritten = True
+                    suggestion = "受众：%s；保留原有科学限定语与数字单位。" % audience
+                    new_notes_dict = dict(old_notes_dict)
+                    for k in ("transition", "emphasis", "backup"):
+                        if isinstance(op.get(k), str):
+                            new_notes_dict[k] = op[k]
+                    if not given:
+                        prev = new_notes_dict.get("backup") or ""
+                        if suggestion not in prev:
+                            new_notes_dict["backup"] = ((prev + "；" if prev else "") + suggestion) + ("；建议：强调与%s的关联，不删除限定语。" % audience)
+                        new_notes_dict["audience_tag"] = audience
+                    else:
+                        prev = new_notes_dict.get("backup") or ""
+                        if suggestion not in prev:
+                            new_notes_dict["backup"] = ((prev + "；" if prev else "") + suggestion)
+                        new_notes_dict["audience_tag"] = audience
+                    new_note_text = "\n".join(
+                        ["过渡：" + (new_notes_dict.get("transition") or ""),
+                         "强调：" + (new_notes_dict.get("emphasis") or ""),
+                         "补充证据：" + (new_notes_dict.get("backup") or "")]
+                    ).strip()
+                    lost_notes = _numbers_lost(source_core_text, " ".join([t_title] + final_bullets + [new_note_text]))
+                    if lost_notes:
+                        failure_entry = {"op": kind, "page": tidx, "reason": "NUMBER_LOST:%s" % ",".join(lost_notes),
+                                         "edit_applied": False, "applied": False}
+                        break
+                    _set_notes_shape(tslide, new_note_text)
+                    tp["notes"] = new_notes_dict
+                    tp["audience_tag"] = audience
+                    changed_pages.append(tidx)
+                    shapes_touched += 1
+                if failure_entry is not None:
+                    reject(failure_entry)
+                    continue
+                if not changed_pages:
+                    reject({"op": kind, "page": page, "reason": "PAGE_NOT_FOUND",
+                            "edit_applied": False, "applied": False})
+                    continue
+                mark({"op": kind, "page": page, "target_pages": changed_pages, "pages": changed_pages,
+                      "page_selection": page_selection_reason,
+                      "audience_tag": audience, "bullets_rewritten": bool(given), "body_updated": bool(rewritten),
+                      "suggestions": [] if given else [
+                          "emphasize relevance to %s" % audience,
+                          "keep scientific qualifiers and numeric units unchanged",
+                      ], "numbers_preserved": True, "edit_applied": True, "applied": True})
+
             else:
-                rejected.append({"op": kind, "page": page, "reason": "UNKNOWN_OP"})
+                reject({"op": kind, "page": page, "reason": "UNKNOWN_OP"})
         except Exception as exc:  # 单条失败不影响其他编辑
-            rejected.append({"op": kind, "page": page, "reason": "%s:%s" % (type(exc).__name__, exc)})
+            reject({"op": kind, "page": page, "reason": "%s:%s" % (type(exc).__name__, exc)})
 
     if not applied:
         history = deck_state.load_history(work)
         current = len(history.get("versions", [])) or 1
         return {"applied": [], "rejected": rejected, "version": current, "shapes_touched": 0, "no_op": True}
     write_json(work / "page_plan.json", plan)
-    batch.extend({"op": item["op"], "page": item.get("page"), "instruction": item.get("instruction"), "element": item.get("element")} for item in applied)
+    batch.extend({"op": item["op"], "page": item.get("page"), "target_pages": item.get("target_pages") or ([item.get("page")] if item.get("page") is not None else []), "page_selection": item.get("page_selection"), "instruction": item.get("instruction"), "element": item.get("element")} for item in applied)
     entry = commit("v%d 编辑 %d 条" % (len(deck_state.load_history(work)["versions"]) + 1, len(applied)))
     return {"applied": applied, "rejected": rejected, "version": entry["version"], "shapes_touched": shapes_touched}
 

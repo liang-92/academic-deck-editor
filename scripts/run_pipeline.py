@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -56,7 +58,15 @@ def demo_ops(work):
     candidates = [f for f in index["figures"] if f["id"] not in used and f.get("asset")]
     method_page = next((p for p in plan["pages"] if p["role"] == "method"), None)
     if candidates and method_page is not None:
-        ops.append({"op": "insert_chart", "page": method_page["index"], "anchor": candidates[0]["id"], "unit": ""})
+        import insert_chart
+        anchors = index.get("anchors") or {}
+        for figure in candidates:
+            anchor = anchors.get(figure["id"]) or {}
+            unit = insert_chart.infer_unit(anchor, figure)
+            if unit:
+                ops.append({"op": "insert_chart", "page": method_page["index"],
+                            "anchor": figure["id"], "unit": unit})
+                break
     return ops
 
 
@@ -88,21 +98,155 @@ def abort(case, work, reason):
     return result
 
 
-def run_ops(work, ops):
+def collect_case_ops(case):
+    """case 的 edits/ops/instructions 统一收集（可为字符串/对象数组）；键存在但为空视为零编辑。"""
+    for key in ("edits", "ops", "instructions"):
+        if key in case and case.get(key) is not None:
+            raw = case.get(key)
+            if isinstance(raw, list):
+                return list(raw)
+            if isinstance(raw, dict):
+                return [raw]
+            if isinstance(raw, str):
+                return [raw]
+            return []
+    return []
+
+
+def prepare_translations(case, case_dir, work):
+    """把 case 声明的 translations/translation_map 文件或字典写入 work/translations.json。"""
+    target = work / "translations.json"
+    data = {}
+    if target.exists():
+        try:
+            old = common.read_json(target)
+            if isinstance(old, (dict, list)):
+                data = old
+        except Exception:
+            data = {}
+    for key in ("translations", "translation_map"):
+        val = case.get(key)
+        if isinstance(val, dict):
+            data = val
+        elif isinstance(val, str) and val.strip():
+            raw = Path(val)
+            cands = [raw] if raw.is_absolute() else [case_dir / raw, case_dir / "input" / raw, case_dir.parent / "input" / raw]
+            for cand in cands:
+                if cand.is_file():
+                    try:
+                        loaded = common.read_json(cand)
+                        if isinstance(loaded, dict):
+                            data = loaded.get("translations") if isinstance(loaded.get("translations"), dict) else loaded
+                    except Exception:
+                        pass
+                    break
+    if data:
+        write_json(target, data)
+
+
+def _required_positions(case, ops):
+    req = case.get("required_edits")
+    positions = set()
+    if req is True:
+        positions.add("*")
+    elif isinstance(req, (int,)):
+        positions.add(int(req))
+    elif isinstance(req, list):
+        for item in req:
+            if isinstance(item, int):
+                positions.add(item)
+            elif isinstance(item, str):
+                positions.add(("match", item))
+            elif isinstance(item, dict):
+                positions.add(("dict", item))
+    pg = case.get("page_gold") or {}
+    if isinstance(pg, dict):
+        for key in ("required_edits", "required_ops"):
+            sub = pg.get(key)
+            if isinstance(sub, list):
+                for item in sub:
+                    if isinstance(item, int):
+                        positions.add(item)
+                    elif isinstance(item, str):
+                        positions.add(("match", item))
+                    elif isinstance(item, dict):
+                        positions.add(("dict", item))
+        if pg.get("enforce_edits") is True:
+            positions.add("*")
+    flags = []
+    for i, op in enumerate(ops, start=1):
+        is_req = "*" in positions or i in positions
+        if isinstance(op, dict) and op.get("required") is True:
+            is_req = True
+        instr = op if isinstance(op, str) else (op.get("instruction") if isinstance(op, dict) else "")
+        for pos in positions:
+            if isinstance(pos, tuple) and pos[0] == "match" and isinstance(op, dict):
+                token = str(pos[1])
+                if token == op.get("op") or (instr and token in str(instr)):
+                    is_req = True
+            if isinstance(pos, tuple) and pos[0] == "match" and isinstance(op, str):
+                if str(pos[1]) in op:
+                    is_req = True
+            if isinstance(pos, tuple) and pos[0] == "dict":
+                spec = pos[1]
+                if isinstance(op, dict):
+                    if all(op.get(k) == v for k, v in spec.items() if k in ("op", "page", "anchor", "instruction")):
+                        if any(k in spec for k in ("op", "page", "anchor", "instruction")):
+                            is_req = True
+        flags.append(bool(is_req))
+    return flags
+
+
+def run_ops(work, ops, case=None):
     """显式执行一组编辑指令并返回计数；空列表直接返回当前版本，不报错。"""
     if not ops:
         history = common.read_json(work / "history.json") if (work / "history.json").exists() else {}
-        return {"requested": 0, "applied": 0, "rejected": [], "version": len(history.get("versions", [])) or 1, "returncode": 0, "no_op": True}
+        return {"requested": 0, "applied": 0, "rejected": [], "required_requested": 0, "required_applied": 0,
+                "version": len(history.get("versions", [])) or 1, "returncode": 0, "no_op": True}
     write_json(work / "edits.json", ops)
     edit_rc, edit_payload = call("edit_page.py", ["--work", str(work), "--ops", str(work / "edits.json")])
+    flags = _required_positions(case or {}, ops)
+    applied_list = edit_payload.get("applied", []) or []
+    rejected_list = edit_payload.get("rejected", []) or []
+    for entry in applied_list + rejected_list:
+        if isinstance(entry, dict):
+            idx = entry.get("index")
+            if idx is None:
+                # 兜底按顺序匹配
+                entry["required"] = bool(entry.get("required"))
+            else:
+                entry["required"] = bool(flags[idx - 1]) if 1 <= idx <= len(flags) else bool(entry.get("required"))
+    req_total = sum(1 for f in flags if f)
+    req_applied = sum(1 for e in applied_list if isinstance(e, dict) and e.get("required"))
     return {
         "requested": len(ops),
-        "applied": len(edit_payload.get("applied", [])),
-        "rejected": edit_payload.get("rejected", []),
+        "applied": len(applied_list),
+        "rejected": rejected_list,
+        "applied_entries": applied_list,
+        "required_requested": req_total,
+        "required_applied": req_applied,
         "version": edit_payload.get("version"),
         "returncode": edit_rc,
         "no_op": bool(edit_payload.get("no_op")),
     }
+
+
+def write_edit_summary(work, edit_summary):
+    """把本轮编辑请求/生效/拒绝摘要写入工作目录，供 make_result 区分交付硬缺陷与审计告警。"""
+    write_json(
+        work / "edit_apply_summary.json",
+        {
+            "requested": int(edit_summary.get("requested") or 0),
+            "applied": int(edit_summary.get("applied") or 0),
+            "rejected": edit_summary.get("rejected") or [],
+            "required_requested": int(edit_summary.get("required_requested") or 0),
+            "required_applied": int(edit_summary.get("required_applied") or 0),
+            "applied_entries": edit_summary.get("applied_entries") or [],
+            "returncode": edit_summary.get("returncode"),
+            "no_op": bool(edit_summary.get("no_op")),
+            "version": edit_summary.get("version"),
+        },
+    )
 
 
 def record_edit_issues(result, edit_summary):
@@ -112,20 +256,55 @@ def record_edit_issues(result, edit_summary):
     if not requested:
         return
     if rejected:
-        result.setdefault("failures", []).append(
-            {"code": "EDIT_OPS_REJECTED", "detail": "%d/%d 条编辑未生效" % (len(rejected), requested)}
-        )
+        entry = {"code": "EDIT_OPS_REJECTED", "detail": "%d/%d 条编辑未生效" % (len(rejected), requested)}
+        if not any(f.get("code") == "EDIT_OPS_REJECTED" for f in (result.get("failures") or [])):
+            result.setdefault("failures", []).append(entry)
         if "EDIT_OPS_REJECTED" not in (result.get("limits") or []):
             result.setdefault("limits", []).append("EDIT_OPS_REJECTED")
+        if not any(f.get("code") == "EDIT_OPS_REJECTED" for f in (result.get("audit_failures") or [])):
+            result.setdefault("audit_failures", []).append(entry)
+        if not any(w.get("code") == "EDIT_OPS_REJECTED" for w in (result.get("warnings") or [])):
+            result.setdefault("warnings", []).append(entry)
     elif edit_summary.get("applied") != requested or edit_summary.get("returncode") not in (0, None):
-        result.setdefault("failures", []).append(
-            {
-                "code": "EDIT_PIPELINE_FAILED",
-                "detail": "申请 %d 条，实际生效 %d 条，rc=%s" % (requested, edit_summary.get("applied", 0), edit_summary.get("returncode")),
-            }
-        )
+        entry = {
+            "code": "EDIT_PIPELINE_FAILED",
+            "detail": "申请 %d 条，实际生效 %d 条，rc=%s" % (requested, edit_summary.get("applied", 0), edit_summary.get("returncode")),
+        }
+        if not any(f.get("code") == "EDIT_PIPELINE_FAILED" for f in (result.get("failures") or [])):
+            result.setdefault("failures", []).append(entry)
         if "EDIT_PIPELINE_FAILED" not in (result.get("limits") or []):
             result.setdefault("limits", []).append("EDIT_PIPELINE_FAILED")
+        if not any(f.get("code") == "EDIT_PIPELINE_FAILED" for f in (result.get("audit_failures") or [])):
+            result.setdefault("audit_failures", []).append(entry)
+        if not any(w.get("code") == "EDIT_PIPELINE_FAILED" for w in (result.get("warnings") or [])):
+            result.setdefault("warnings", []).append(entry)
+    detail = result.get("status_detail") or {}
+    if detail:
+        detail["failure_codes"] = [f.get("code") for f in (result.get("failures") or [])]
+        detail["audit_failure_codes"] = sorted(
+            {f.get("code") for f in (result.get("audit_failures") or []) if isinstance(f, dict) and f.get("code")}
+        )
+        detail["warning_codes"] = sorted(
+            {w.get("code") for w in (result.get("warnings") or []) if isinstance(w, dict) and w.get("code")}
+        )
+        if result.get("audit_failures"):
+            detail["audit_status"] = "warnings"
+
+
+
+def deliver_outputs(work, explicit_out=None):
+    out = explicit_out or os.environ.get("ADE_OUTPUT_DIR") or os.environ.get("OUTPUT_DIR")
+    out_dir = Path(out).resolve() if out else (Path("/app/output") if Path("/app/output").is_dir() else None)
+    if out_dir is None:
+        return None
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("deck.pptx", "result.json", "deck.pdf", "paper_index.json", "page_plan.json"):
+        src = work / name
+        if src.exists() and src.is_file():
+            dst = out_dir / name
+            if src.resolve() != dst.resolve():
+                shutil.copy2(src, dst)
+    return str(out_dir)
 
 
 def finish_with_guard(case_path, work, result, index_path=None):
@@ -157,13 +336,15 @@ def run_import(case, case_path, work, args, base_args):
         return 2
 
     call("deck_state.py", ["record", "--pptx", str(work / "deck.pptx"), "--work", str(work), "--label", "v1 导入 deck"])
-    raw_ops = case.get("edits") or []
-    # 恢复第一轮默认能力：edits 非空就执行；显式 apply_edits=true 兼容，显式 false 可主动关闭。
+    prepare_translations(case, case_path.parent, work)
+    raw_ops = collect_case_ops(case)
+    # 默认能力：edits/ops/instructions 非空就执行；显式 apply_edits=false 可主动关闭。
     run_edits = bool(raw_ops) and bool(case.get("apply_edits", True))
     if run_edits:
-        edit_summary = run_ops(work, raw_ops)
+        edit_summary = run_ops(work, raw_ops, case=case)
     else:
-        edit_summary = {"requested": 0, "applied": 0, "rejected": [], "version": 1}
+        edit_summary = {"requested": 0, "applied": 0, "rejected": [], "required_requested": 0, "required_applied": 0, "version": 1}
+    write_edit_summary(work, edit_summary)
     if args.skip_pdf:
         write_json(work / "export_verify.json", {"ok": False, "reason": "NO_RENDERER:skipped", "pages": 0})
     else:
@@ -187,6 +368,7 @@ def run_import(case, case_path, work, args, base_args):
     result["edits_requested"] = edit_summary["requested"]
     result["edits_applied"] = edit_summary["applied"]
     result["edits_rejected"] = len(edit_summary.get("rejected", []))
+    result["edits_rejected"] = len(edit_summary.get("rejected", []))
     result["export_ok"] = bool(common.read_json(work / "export_verify.json").get("ok"))
     rc, guard = finish_with_guard(case_path, work, result, index_path=work / "paper_index.json")
     summary = {
@@ -201,22 +383,54 @@ def run_import(case, case_path, work, args, base_args):
         "guard": bool(guard.get("ok")),
         "errors": guard.get("errors", []),
     }
+    deliver_outputs(work, getattr(args, "output", None))
     print(json.dumps(summary, ensure_ascii=False))
     return 0 if (guard.get("ok") and result["status"] in ("ok", "partial")) else 2
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--case", required=True)
-    ap.add_argument("--work", default="work")
+    ap.add_argument("--case", default=None)
+    ap.add_argument("--work", default=None)
     ap.add_argument("--profile", default=None)
+    ap.add_argument("--output", default=None)
     ap.add_argument("--skip-pdf", action="store_true")
     args = ap.parse_args()
 
-    case_path = Path(args.case).resolve()
+    case_path = common.discover_case_path(args.case)
+    work = Path(args.work).resolve() if args.work else Path("/app/work")
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        work = Path.cwd() / "work"
+        work.mkdir(parents=True, exist_ok=True)
+    if case_path is None:
+        result = {
+            "case_id": "unknown", "task": "academic_deck_editor", "status": "failed",
+            "pptx_path": common.NOT_GENERATED, "pdf_path": common.NOT_GENERATED,
+            "page_count": 0, "planned_page_count": 0, "pdf_page_count": 0,
+            "page_count_source": "none", "version": 0, "pages": [], "artifacts": {},
+            "failures": [{"code": "CASE_NOT_FOUND", "detail": "未提供 --case，且 /input/case.json 与 /input/input/case.json 均不存在"}],
+            "uncertainties": ["未进入生成阶段，页面级信息不可用"],
+            "limits": ["PIPELINE_ABORTED", "no_deck_generated:CASE_NOT_FOUND"], "versions": [],
+        }
+        write_json(work / "result.json", result)
+        deliver_outputs(work, args.output)
+        print(json.dumps({"status": "failed", "reason": "CASE_NOT_FOUND", "ok": False}, ensure_ascii=False))
+        return 2
+    args.case = str(case_path)
     case = common.load_case(case_path)
-    work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
+    try:
+        common.normalize_case_inputs(case, case_path)
+    except common.InputResolutionError as exc:
+        result = abort(case, work, exc.code)
+        result["failures"] = [{"code": exc.code, "detail": exc.detail, "candidates": exc.candidates}]
+        write_json(work / "result.json", result)
+        deliver_outputs(work, args.output)
+        print(json.dumps({"status": "failed", "reason": exc.code, "candidates": exc.candidates, "ok": False}, ensure_ascii=False))
+        return 2
+    prepare_translations(case, case_path.parent, work)
     base_args = ["--case", str(case_path), "--work", str(work)]
 
     if case.get("starting_deck"):
@@ -237,12 +451,13 @@ def main():
         print(json.dumps({"status": "failed", "pages": 0, "reason": "SKELETON_FAILED"}, ensure_ascii=False))
         return 2
 
-    # edits 缺省时沿用默认演示编辑；显式空列表 [] 视为“零条编辑”，不报错也不硬加默认操作。
-    if "edits" in case:
-        ops = case.get("edits") or []
+    # edits/ops/instructions 缺省时沿用默认演示编辑；显式空列表 [] 视为“零条编辑”。
+    if any(k in case and case.get(k) is not None for k in ("edits", "ops", "instructions")):
+        ops = collect_case_ops(case)
     else:
         ops = demo_ops(work)
-    edited = run_ops(work, ops)
+    edited = run_ops(work, ops, case=case)
+    write_edit_summary(work, edited)
 
     if args.skip_pdf:
         write_json(work / "export_verify.json", {"ok": False, "reason": "NO_RENDERER:skipped", "pages": 0})
@@ -268,6 +483,7 @@ def main():
     result["edits_requested"] = edited["requested"]
     result["edits_applied"] = edited["applied"]
     result["edits_rejected"] = len(edited.get("rejected", []))
+    result["edit_apply"] = edited
     result["export_ok"] = bool(common.read_json(work / "export_verify.json").get("ok"))
     rc, guard = finish_with_guard(case_path, work, result, index_path=work / "paper_index.json")
 
@@ -282,6 +498,7 @@ def main():
         "guard": bool(guard.get("ok")),
         "errors": guard.get("errors", []),
     }
+    deliver_outputs(work, getattr(args, "output", None))
     print(json.dumps(summary, ensure_ascii=False))
     return 0 if (guard.get("ok") and result["status"] in ("ok", "partial")) else 2
 

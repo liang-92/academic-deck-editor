@@ -31,6 +31,7 @@ ELEMENT_BY_OP = {
     "expand": {"Content Placeholder", "T_body", "T_body_fallback"},
     "insert_chart": {"Picture", "T_caption", "T_body", "Content Placeholder"},
     "set_notes": set(),
+    "set_audience": {"Content Placeholder", "T_body", "T_body_fallback", "T_sub_fallback"},
     "change_language": {"Title", "Title 1", "T_title", "Content Placeholder", "T_body", "T_body_fallback", "T_sub_fallback"},
 }
 
@@ -55,12 +56,16 @@ def shape_isolation_checks(entry, pa, pb, row):
             continue
         by_page.setdefault(int(op["page"]), []).append(op.get("op"))
     extra_failures, details = [], {}
+    expected_targets, actual_changed, unexpected_map = {}, {}, {}
     covered = 0
     for page, kinds in by_page.items():
         names = changed_shapes(pa.get(page), pb.get(page))
         allowed_names = {n for n in names if any(_shape_allowed(k, n) for k in kinds)}
         extra = sorted(names - allowed_names)
         details[page] = {"ops": kinds, "changed_shapes": sorted(names), "allowed_shapes": sorted(allowed_names), "unexpected_shapes": extra}
+        expected_targets[str(page)] = {"ops": kinds, "allowed_shapes": sorted(allowed_names)}
+        actual_changed[str(page)] = sorted(names)
+        unexpected_map[str(page)] = extra
         covered += 1
         if extra:
             extra_failures.append({
@@ -73,6 +78,9 @@ def shape_isolation_checks(entry, pa, pb, row):
             })
     row["shape_isolation"] = details
     row["shape_isolation_ok"] = not extra_failures
+    row["expected_targets"] = expected_targets
+    row["actual_changed"] = actual_changed
+    row["unexpected"] = unexpected_map
     return extra_failures, covered
 
 
@@ -83,6 +91,8 @@ def element_ok(op, changed):
         return True
     if kind == "set_notes":
         return True
+    if kind == "set_audience":
+        return not changed or any(any(w in name for w in wanted) for name in changed)
     return any(any(w in name for w in wanted) for name in changed)
 
 
@@ -193,7 +203,11 @@ def check(work):
         "versions": len(versions),
         "checked": len(rows),
         "ok": not failures,
+        "edit_trace_ok": not failures,
         "shape_isolation_ok": not isolation_failures,
+        "expected_targets": {str(r["version"]): r.get("expected_targets", {}) for r in rows},
+        "actual_changed": {str(r["version"]): r.get("actual_changed", {}) for r in rows},
+        "unexpected": {str(r["version"]): r.get("unexpected", {}) for r in rows},
         "shape_bytes_unchanged_ok": not any(
             f.get("why") == "UNEXPECTED_SHAPE_BYTES_CHANGE" for f in isolation_failures
         ),

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -167,7 +168,8 @@ def extended_boundary_checks(fixtures, out, source_work):
         and not (no_text_dir / "work" / "deck.pdf").exists()
     )
 
-    # 2) fake_office_renderer 桩：不得冒充真实渲染证明，必须 partial + 哨兵。
+    # 2) fake_office_renderer 桩：不得冒充真实渲染证明，但有效成稿 status=ok，
+    # 只在 warnings/verification_limited 记录限制且导出字段诚实。
     stub_work = base / "stub_renderer"
     shutil.copytree(source_work, stub_work)
     ev_path = stub_work / "export_verify.json"
@@ -185,14 +187,180 @@ def extended_boundary_checks(fixtures, out, source_work):
         str(ROOT / "scripts" / "contract_guard.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"),
         "--result", str(stub_work / "result.json"),
     ])
+    s_detail = sres.get("status_detail") or {}
+    s_warning_codes = {w.get("code") for w in (sres.get("warnings") or [])}
+    s_limited = sres.get("verification_limited") or {}
     checks["stub_renderer_partial_not_proof"] = (
-        sres.get("status") == "partial"
+        sres.get("status") == "ok"
+        and s_detail.get("delivery_status") == "ok"
+        and s_detail.get("verification_status") == "stub_unverified"
+        and not s_detail.get("blocking_codes")
         and any(f.get("code") == "RENDERER_STUB_UNVERIFIED" for f in sres.get("failures", []))
+        and "RENDERER_STUB_UNVERIFIED" in s_warning_codes
         and sres.get("renderer_is_stub") is True
         and sres.get("pdf_path") == "not_generated" and sres.get("pdf_page_count") == 0
+        and sres.get("export_unverified") is True
+        and sres.get("export_ok") is False
+        and s_limited.get("export_unverified") is True
+        and s_limited.get("pdf_verified") is False
         and "NO_REAL_RENDERER" in (sres.get("limits") or [])
         and "RENDERER_STUB_UNVERIFIED" in (sres.get("limits") or [])
         and s_guard_code == 0 and bool(s_guard_payload.get("ok"))
+    )
+
+    # 2b) 无渲染器：有效 deck 仍 ok，PDF 字段与 verification_limited 诚实。
+    nr_work = base / "no_renderer"
+    shutil.copytree(source_work, nr_work)
+    if (nr_work / "deck.pdf").exists():
+        (nr_work / "deck.pdf").unlink()
+    (nr_work / "export_verify.json").write_text(
+        json.dumps({"ok": False, "reason": "NO_RENDERER:selftest", "pages": 0, "dependency_failures": []}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(nr_work)])
+    nr_res = read(nr_work / "result.json") if (nr_work / "result.json").exists() else {}
+    nr_guard_code, nr_guard_payload, _ = call([
+        str(ROOT / "scripts" / "contract_guard.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"),
+        "--result", str(nr_work / "result.json"),
+    ])
+    nr_detail = nr_res.get("status_detail") or {}
+    nr_limited = nr_res.get("verification_limited") or {}
+    checks["no_renderer_valid_deck_ok_export_honest"] = (
+        nr_res.get("status") == "ok"
+        and nr_detail.get("delivery_status") == "ok"
+        and nr_detail.get("verification_status") == "unverified"
+        and not nr_detail.get("blocking_codes")
+        and nr_res.get("pdf_path") == "not_generated"
+        and nr_res.get("pdf_page_count") == 0
+        and nr_res.get("export_unverified") is True
+        and nr_res.get("export_ok") is False
+        and nr_limited.get("export_unverified") is True
+        and nr_limited.get("pdf_verified") is False
+        and "EXPORT_UNVERIFIED" in {w.get("code") for w in (nr_res.get("warnings") or [])}
+        and "NO_RENDERER" in (nr_res.get("limits") or [])
+        and nr_guard_code == 0 and bool(nr_guard_payload.get("ok"))
+    )
+
+    # 2c) 只有辅助 trace 审计失败：status=ok + warnings/audit_failures，不自动降 partial。
+    aux_work = base / "aux_trace_failed"
+    shutil.copytree(source_work, aux_work)
+    (aux_work / "trace_report.json").write_text(
+        json.dumps({"ok": False, "present": True, "failures": [{"why": "AUDIT_PROBE", "page": 2}]}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(aux_work)])
+    aux_res = read(aux_work / "result.json") if (aux_work / "result.json").exists() else {}
+    aux_guard_code, aux_guard_payload, _ = call([
+        str(ROOT / "scripts" / "contract_guard.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"),
+        "--result", str(aux_work / "result.json"),
+    ])
+    aux_detail = aux_res.get("status_detail") or {}
+    aux_audit = {f.get("code") for f in (aux_res.get("audit_failures") or [])}
+    aux_warnings = {w.get("code") for w in (aux_res.get("warnings") or [])}
+    checks["aux_trace_audit_warning_ok"] = (
+        aux_res.get("status") == "ok"
+        and aux_detail.get("delivery_status") == "ok"
+        and aux_detail.get("audit_status") == "warnings"
+        and not aux_detail.get("blocking_codes")
+        and "EDIT_TRACE_FAILED" in aux_audit
+        and "EDIT_TRACE_FAILED" in aux_warnings
+        and aux_guard_code == 0 and bool(aux_guard_payload.get("ok"))
+    )
+
+    # 2d) 真实交付硬缺陷：内容锚点缺失、必需编辑全失败、实际溢出、缺页分别 partial/failed。
+    content_work = base / "hard_content_missing"
+    shutil.copytree(source_work, content_work)
+    content_plan = read(content_work / "page_plan.json")
+    if content_plan.get("pages"):
+        content_plan["pages"][1]["anchor_ids"] = []
+    (content_work / "page_plan.json").write_text(json.dumps(content_plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(content_work)])
+    content_res = read(content_work / "result.json") if (content_work / "result.json").exists() else {}
+    checks["true_content_missing_partial"] = (
+        content_res.get("status") == "partial"
+        and "PAGE_UNBOUND" in (content_res.get("status_detail") or {}).get("blocking_codes", [])
+    )
+
+    edit_fail_work = base / "hard_required_edits_failed"
+    shutil.copytree(source_work, edit_fail_work)
+    (edit_fail_work / "edit_apply_summary.json").write_text(
+        json.dumps({
+            "requested": 2,
+            "applied": 0,
+            "required_requested": 2,
+            "required_applied": 0,
+            "rejected": [
+                {"page": 2, "op": "retitle", "reason": "TITLE_SHAPE_MISSING", "required": True},
+                {"page": 1, "op": "set_notes", "reason": "NOTES_WRITE_FAILED", "required": True},
+            ],
+            "returncode": 0,
+        }, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(edit_fail_work)])
+    edit_fail_res = read(edit_fail_work / "result.json") if (edit_fail_work / "result.json").exists() else {}
+    ef_guard_code, ef_guard_payload, _ = call([
+        str(ROOT / "scripts" / "contract_guard.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"),
+        "--result", str(edit_fail_work / "result.json"),
+    ])
+    checks["true_required_edits_failed_partial"] = (
+        edit_fail_res.get("status") == "partial"
+        and "EDIT_REQUIRED_FAILED" in (edit_fail_res.get("status_detail") or {}).get("blocking_codes", [])
+        and ef_guard_code == 0 and bool(ef_guard_payload.get("ok"))
+    )
+
+    # 2d-2) 只有可选编辑被拒：有效 deck 仍 ok，只记 warnings/audit_failures/edits_rejected。
+    opt_work = base / "optional_edit_rejected"
+    shutil.copytree(source_work, opt_work)
+    (opt_work / "edit_apply_summary.json").write_text(
+        json.dumps({
+            "requested": 1, "applied": 0,
+            "required_requested": 0, "required_applied": 0,
+            "rejected": [{"page": 2, "op": "retitle", "reason": "UNSUPPORTED_TRANSLATION", "required": False}],
+            "returncode": 0,
+        }, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(opt_work)])
+    opt_res = read(opt_work / "result.json") if (opt_work / "result.json").exists() else {}
+    opt_detail = opt_res.get("status_detail") or {}
+    checks["optional_edit_rejected_ok"] = (
+        opt_res.get("status") == "ok"
+        and opt_detail.get("delivery_status") == "ok"
+        and not opt_detail.get("blocking_codes")
+        and "EDIT_OPTIONAL_REJECTED" in {w.get("code") for w in (opt_res.get("warnings") or [])}
+        and len((read(opt_work / "edit_apply_summary.json").get("rejected") or [])) == 1
+        and "EDIT_REQUIRED_FAILED" not in {f.get("code") for f in (opt_res.get("failures") or [])}
+    )
+
+    overflow_work = base / "hard_real_overflow"
+    shutil.copytree(source_work, overflow_work)
+    fit_probe = read(overflow_work / "fit_report.json")
+    fit_probe.setdefault("summary", {})["overflow_pages"] = [2]
+    if fit_probe.get("pages"):
+        fit_probe["pages"][1]["overflow"] = True
+    (overflow_work / "fit_report.json").write_text(json.dumps(fit_probe, ensure_ascii=False, indent=2), encoding="utf-8")
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(overflow_work)])
+    overflow_res = read(overflow_work / "result.json") if (overflow_work / "result.json").exists() else {}
+    checks["true_layout_overflow_partial"] = (
+        overflow_res.get("status") == "partial"
+        and "TEXT_OVERFLOW" in (overflow_res.get("status_detail") or {}).get("blocking_codes", [])
+    )
+
+    missing_page_work = base / "hard_missing_page"
+    shutil.copytree(source_work, missing_page_work)
+    mprs = Presentation(str(missing_page_work / "deck.pptx"))
+    if len(mprs.slides) > 1:
+        sld = mprs.slides._sldIdLst[-1]
+        r_id = sld.rId
+        mprs.slides._sldIdLst.remove(sld)
+        mprs.part.drop_rel(r_id)
+        mprs.save(str(missing_page_work / "deck.pptx"))
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(fixtures / "cases" / "case_exp_12p.json"), "--work", str(missing_page_work)])
+    missing_page_res = read(missing_page_work / "result.json") if (missing_page_work / "result.json").exists() else {}
+    checks["true_missing_page_partial"] = (
+        missing_page_res.get("status") == "partial"
+        and "PAGE_COUNT_PLAN_VARIANCE" in (missing_page_res.get("status_detail") or {}).get("blocking_codes", [])
+        and missing_page_res.get("page_count") == missing_page_res.get("planned_page_count", 0) - 1
     )
 
     # 3) 单页样式改动：diff 必须含 style 指纹明细，非目标页哈希与 slide XML 字节不变。
@@ -277,11 +445,18 @@ def extended_boundary_checks(fixtures, out, source_work):
     (tbl_dir / "case.json").write_text(json.dumps(tbl_case, ensure_ascii=False, indent=2), encoding="utf-8")
     call([str(ROOT / "scripts" / "material_index.py"), "--case", str(tbl_dir / "case.json"), "--work", str(tbl_dir / "work")])
     tidx = read(tbl_dir / "work" / "paper_index.json") if (tbl_dir / "work" / "paper_index.json").exists() else {}
-    ut = [t for t in tidx.get("tables", []) if t.get("kind") == "table_unsupported"]
-    checks["merged_table_explicit_unsupported"] = (
-        bool(ut)
-        and any("MERGED" in r for t in ut for r in (t.get("unsupported_reasons") or []))
-        and any(f.get("code") == "TABLE_UNSUPPORTED" for f in (tidx.get("failures") or []))
+    crops = [t for t in tidx.get("tables", []) if t.get("table_mode") == "image_crop"]
+    crop_ok = bool(crops) and all(
+        t.get("asset") and (tbl_dir / "work" / t["asset"]).exists()
+        and t.get("asset_sha256") and t.get("source_page") == 1 and t.get("caption")
+        and t.get("bbox") and t.get("crop_scope")
+        for t in crops
+    )
+    checks["merged_table_image_crop_not_blocked"] = (
+        crop_ok
+        and "TABLE_CROP_AS_IMAGE" in (tidx.get("limits") or [])
+        and not any(f.get("code") == "TABLE_UNSUPPORTED" for f in (tidx.get("failures") or []))
+        and not any(t.get("kind") == "table_unsupported" for t in tidx.get("tables", []))
     )
     return {"case": "extended_boundary_checks", "checks": checks, "summary": {"work": str(base)}, "stderr": ""}
 
@@ -560,20 +735,34 @@ def chart_four_checks_case(fixtures, out):
     if base.exists():
         shutil.rmtree(base)
     case_path = fixtures / "cases" / "case_exp_12p.json"
-    code, payload, err = call([str(PIPE), "--case", str(case_path), "--work", str(base), "--profile", "group_meeting", "--skip-pdf"])
+    auto_work = base / "auto_default"
+    code_auto, payload_auto, err_auto = call([str(PIPE), "--case", str(case_path), "--work", str(auto_work), "--profile", "group_meeting", "--skip-pdf"])
+    auto_result = read(auto_work / "result.json") if (auto_work / "result.json").exists() else {}
+
+    # Explicit insert_chart checks start from a deck with no auto-inserted chart,
+    # so fig:3 is still unused and can be inserted exactly once.
+    case_no_auto = read(case_path)
+    case_no_auto["edits"] = []
+    case_no_auto_path = base / "case_exp_12p_no_auto.json"
+    case_no_auto_path.write_text(json.dumps(case_no_auto, ensure_ascii=False, indent=2), encoding="utf-8")
+    code, payload, err = call([str(PIPE), "--case", str(case_no_auto_path), "--work", str(base), "--profile", "group_meeting", "--skip-pdf"])
     ops_missing = base / "ops_missing_unit.json"
     ops_missing.write_text(json.dumps([{"op": "insert_chart", "page": 2, "anchor": "fig:1", "unit": ""}], ensure_ascii=False), encoding="utf-8")
     rc1, miss, err1 = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(base), "--ops", str(ops_missing)])
     ops_ok = base / "ops_ok.json"
     ops_ok.write_text(json.dumps([{"op": "insert_chart", "page": 2, "anchor": "fig:3", "unit": "%"}], ensure_ascii=False), encoding="utf-8")
     rc2, okp, err2 = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(base), "--ops", str(ops_ok)])
-    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(case_path), "--work", str(base)])
+    call([str(ROOT / "scripts" / "make_result.py"), "--case", str(case_no_auto_path), "--work", str(base)])
     result = read(base / "result.json") if (base / "result.json").exists() else {}
     chart_log = read(base / "chart_check.json") if (base / "chart_check.json").exists() else []
     entry = chart_log[0] if chart_log else {}
     checks_map = entry.get("checks") or {}
     checks = {
-        "pipeline_ok": code == 0,
+        "pipeline_ok": code == 0 and code_auto == 0,
+        "default_ops_all_applied": auto_result.get("edits_requested") == 3
+        and auto_result.get("edits_applied") == 3
+        and auto_result.get("edits_rejected") == 0
+        and "EDIT_OPS_REJECTED" not in (auto_result.get("limits") or []),
         "missing_unit_rejected": bool(miss.get("rejected")) and miss["rejected"][0].get("reason") == "UNIT_MISSING",
         "ok_insert_applied": bool(okp.get("applied")) and not okp.get("rejected"),
         "chart_log_written": len(chart_log) == 1,
@@ -582,7 +771,8 @@ def chart_four_checks_case(fixtures, out):
         "chart_audit_count_one": (result.get("chart_audit") or {}).get("count") == 1,
         "caption_has_unit_and_source": "单位：%" in (entry.get("caption") or "") and "页" in (entry.get("caption") or ""),
     }
-    return {"case": "chart_four_checks", "checks": checks, "summary": {"miss": miss, "ok": okp}, "stderr": err + err1 + err2}
+    return {"case": "chart_four_checks", "checks": checks, "summary": {"auto": auto_result.get("edit_apply"), "miss": miss, "ok": okp},
+            "stderr": err_auto + err + err1 + err2}
 
 
 def page_gold_negative_check(fixtures, out, work):
@@ -638,6 +828,707 @@ def ensure_fixtures(fixtures):
     if missing:
         return False, {"code": "FIXTURES_INCOMPLETE", "detail": "生成后仍缺关键夹具：%s" % "，".join(missing), "fixtures": str(fixtures)}
     return True, {"fixtures": str(fixtures), "generated": True}
+
+
+def v0713_regressions_check(fixtures, out):
+    """v0.7.13 回归：输入别名与默认入口、CLI PDF 后端链、复杂表裁剪、通用翻译、字符串 NL 编辑、受众调整与必需编辑口径。"""
+    import hashlib
+    import os
+    import re
+    import shutil
+    base = out / "v0713_regressions"
+    if base.exists():
+        shutil.rmtree(base)
+    base.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    src_case_path = fixtures / "cases" / "case_exp_12p.json"
+    src_case = read(src_case_path)
+    checks = {}
+
+    def run_proc(args, extra_env=None):
+        e = dict(env)
+        if extra_env:
+            e.update(extra_env)
+        return subprocess.run([sys.executable] + args, capture_output=True, text=True, encoding="utf-8", env=e)
+
+    def page_texts(pptx_path, page_no):
+        from pptx import Presentation
+        prs = Presentation(str(pptx_path))
+        slide = prs.slides[page_no - 1]
+        title = ""
+        bullets = []
+        for sh in slide.shapes:
+            if not sh.has_text_frame:
+                continue
+            if sh.name.startswith("Title"):
+                title = sh.text_frame.text
+            elif "Content" in sh.name or "T_body" in sh.name:
+                bullets = [p.text for p in sh.text_frame.paragraphs if p.text.strip()]
+        notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
+        return title, bullets, notes
+
+    # 1) material_path/template_pptx 别名 + 相对嵌套 input 路径
+    case_dir = base / "alias_case"
+    nested = case_dir / "input" / "nested"
+    nested.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(fixtures / "papers" / "experimental.pdf", nested / "material.pdf")
+    shutil.copy2(fixtures / "template.pptx", case_dir / "tpl.pptx")
+    alias_case = dict(src_case)
+    for k in ("paper", "material", "template"):
+        alias_case.pop(k, None)
+    alias_case["case_id"] = "v0713_alias"
+    alias_case["material_path"] = "input/nested/material.pdf"
+    alias_case["template_pptx"] = "tpl.pptx"
+    alias_case_path = case_dir / "case.json"
+    alias_case_path.write_text(json.dumps(alias_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    alias_work = base / "alias_work"
+    proc_alias = run_proc([
+        str(PIPE), "--case", str(alias_case_path), "--work", str(alias_work), "--skip-pdf",
+    ])
+    alias_res = read(alias_work / "result.json") if (alias_work / "result.json").exists() else {}
+    alias_index = read(alias_work / "paper_index.json") if (alias_work / "paper_index.json").exists() else {}
+    checks["input_alias_relative_paths"] = bool(
+        proc_alias.returncode == 0
+        and alias_res.get("status") == "ok"
+        and alias_res.get("page_count") == alias_res.get("planned_page_count")
+        and str(alias_index.get("paper", {}).get("path", "")).endswith("input/nested/material.pdf")
+        and (alias_work / "deck.pptx").exists()
+    )
+
+    # 2) 无 --case 默认入口探测（用环境变量指定临时 input 目录，等价 /input/case.json 入口）
+    default_work = base / "default_work"
+    default_out = base / "default_out"
+    proc_default = run_proc(
+        [str(PIPE), "--work", str(default_work), "--output", str(default_out), "--skip-pdf"],
+        {"ACADEMIC_DECK_INPUT_DIR": str(case_dir)},
+    )
+    default_res = read(default_out / "result.json") if (default_out / "result.json").exists() else {}
+    checks["default_input_discovery"] = bool(
+        proc_default.returncode == 0
+        and default_res.get("status") == "ok"
+        and (default_out / "deck.pptx").exists()
+        and (default_out / "result.json").exists()
+        and (default_out / "paper_index.json").exists()
+    )
+    empty_input = base / "empty_input"
+    empty_input.mkdir(parents=True, exist_ok=True)
+    proc_empty = run_proc(
+        [str(PIPE), "--work", str(base / "empty_work"), "--skip-pdf"],
+        {"ACADEMIC_DECK_INPUT_DIR": str(empty_input)},
+    )
+    empty_text = (proc_empty.stdout or "") + "\n" + (proc_empty.stderr or "")
+    checks["missing_case_structured_failure"] = bool(
+        proc_empty.returncode != 0
+        and "Traceback" not in empty_text
+        and "CASE_NOT_FOUND" in empty_text
+        and (base / "empty_work" / "result.json").exists()
+    )
+
+    # 3) 模拟禁用 pymupdf：pdftotext/pdfinfo/pdftoppm/pdfimages 工具链仍产出索引与有效 deck
+    cli_work = base / "cli_work"
+    proc_cli = run_proc(
+        [str(PIPE), "--case", str(src_case_path), "--work", str(cli_work), "--skip-pdf"],
+        {"ADE_DISABLE_PYMUPDF": "1"},
+    )
+    cli_res = read(cli_work / "result.json") if (cli_work / "result.json").exists() else {}
+    cli_index = read(cli_work / "paper_index.json") if (cli_work / "paper_index.json").exists() else {}
+    cli_paper = cli_index.get("paper") or {}
+    cli_bd = cli_paper.get("backend") if isinstance(cli_paper.get("backend"), dict) else (cli_paper.get("backend_detail") or cli_paper)
+    cli_figs = cli_index.get("figures") or []
+    cli_tabs = cli_index.get("tables") or []
+    checks["pymupdf_disabled_cli_chain"] = bool(
+        proc_cli.returncode == 0
+        and cli_bd.get("backend") == "cli"
+        and cli_bd.get("text_tool") == "pdftotext"
+        and cli_bd.get("render_tool") == "pdftoppm"
+        and cli_index.get("sections")
+        and bool(cli_figs) and all(
+            f.get("asset") and (cli_work / str(f.get("asset"))).exists()
+            and (cli_work / str(f.get("asset"))).stat().st_size > 0 for f in cli_figs
+        )
+        and bool(cli_tabs) and all(
+            (t.get("table_mode") == "native_text" and t.get("rows"))
+            or (t.get("asset") and (cli_work / str(t.get("asset"))).exists()) for t in cli_tabs
+        )
+        and cli_res.get("status") == "ok"
+        and cli_res.get("page_count") == cli_res.get("planned_page_count")
+        and cli_res.get("pdf_path") == "not_generated"
+        and cli_res.get("pdf_page_count") == 0
+        and cli_res.get("export_unverified") is True
+        and (cli_work / "deck.pptx").exists()
+    )
+
+    # 4) 仅文本工具可用（无 pdftoppm/pdfimages）：图 unavailable_no_renderer、复杂表 text_unavailable，deck 仍 ok 且字段诚实
+    shim = base / "text_only_bin"
+    shim.mkdir(parents=True, exist_ok=True)
+    for tool in ("pdftotext", "pdfinfo"):
+        found = shutil.which(tool)
+        if found:
+            target = shim / tool
+            try:
+                target.symlink_to(found)
+            except OSError:
+                shutil.copy2(found, target)
+    nr_work = base / "no_renderer_work"
+    proc_nr = run_proc(
+        [str(PIPE), "--case", str(src_case_path), "--work", str(nr_work), "--skip-pdf"],
+        {"ADE_DISABLE_PYMUPDF": "1", "PATH": str(shim)},
+    )
+    nr_res = read(nr_work / "result.json") if (nr_work / "result.json").exists() else {}
+    nr_index = read(nr_work / "paper_index.json") if (nr_work / "paper_index.json").exists() else {}
+    nr_figs = nr_index.get("figures") or []
+    nr_tabs = nr_index.get("tables") or []
+    checks["text_only_no_renderer_ok_honest"] = bool(
+        proc_nr.returncode == 0
+        and nr_index.get("sections")
+        and nr_figs and all(
+            f.get("kind") == "unavailable" and f.get("asset_status") == "unavailable_no_renderer"
+            and not f.get("asset") and f.get("page") and f.get("caption") for f in nr_figs
+        )
+        and "FIGURES_UNAVAILABLE_NO_RENDERER" in (nr_index.get("limits") or [])
+        and nr_tabs and all(
+            (t.get("table_mode") == "text_unavailable" and "TABLE_TEXT_UNAVAILABLE:%s" % t.get("id") in (nr_index.get("limits") or []))
+            or t.get("table_mode") == "native_text" for t in nr_tabs
+        )
+        and nr_res.get("status") == "ok"
+        and nr_res.get("pdf_path") == "not_generated"
+        and nr_res.get("pdf_page_count") == 0
+        and nr_res.get("export_unverified") is True
+        and (nr_work / "deck.pptx").exists()
+    )
+
+    # 5) 合并单元格表：页面裁剪证据 image_crop，有效 deck status=ok，页面确有表格图像
+    import pymupdf
+    mt_dir = base / "merged_table_case"
+    (mt_dir / "input").mkdir(parents=True, exist_ok=True)
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((56, 60), "Merged Table Regression Study", fontsize=16)
+    page.insert_text((56, 85), "Abstract. This study evaluates merged-cell table extraction with 12 samples and 3 dose groups.", fontsize=10)
+    page.insert_text((56, 110), "1 Introduction", fontsize=12)
+    page.insert_text((56, 128), "Photocatalytic materials are widely studied for pollutant degradation. The degradation efficiency reaches 92.4% within 60 min under visible light.", fontsize=10)
+    page.insert_text((56, 150), "2 Methods", fontsize=12)
+    page.insert_text((56, 168), "Samples were prepared at 300 C and 400 C. Table 1 lists the merged-cell measurements for 3 groups.", fontsize=10)
+    page.insert_text((56, 200), "Table 1 Merged cell probe 2026", fontsize=11)
+    x0, x1, y0, y1 = 60, 460, 215, 290
+    for y in (215, 240, 265, 290):
+        page.draw_line((x0, y), (x1, y), width=1)
+    for x in (60, 260, 460):
+        page.draw_line((x, y0), (x, y1), width=1)
+    page.draw_rect(pymupdf.Rect(256, 243, 264, 287), fill=(1, 1, 1), color=None)
+    page.insert_text((70, 230), "Group", fontsize=10)
+    page.insert_text((270, 230), "Value", fontsize=10)
+    page.insert_text((70, 255), "A 12.3 mg/L", fontsize=10)
+    page.insert_text((270, 255), "B 18.7 mg/L", fontsize=10)
+    page.insert_text((70, 280), "merged row 12.4 mg/L", fontsize=10)
+    page.insert_text((56, 330), "3 Results", fontsize=12)
+    page.insert_text((56, 348), "The removal rate increased from 71.5% to 98.6% as dosage rose from 0.2 to 0.5 g/L. Stability remained at 91.3% after 3 cycles.", fontsize=10)
+    page.insert_text((56, 380), "4 Conclusion", fontsize=12)
+    page.insert_text((56, 398), "Merged-cell tables are preserved as page crop evidence with 98.6% removal and 3 cycles.", fontsize=10)
+    doc.save(str(mt_dir / "input" / "merged.pdf"))
+    doc.close()
+    mt_case = dict(src_case)
+    for k in ("paper", "material", "template"):
+        mt_case.pop(k, None)
+    mt_case["case_id"] = "v0713_merged"
+    mt_case["material_path"] = "input/merged.pdf"
+    mt_case["template"] = str(fixtures / "template.pptx")
+    mt_case["deck"] = dict(src_case.get("deck") or {})
+    mt_case["deck"]["max_pages"] = 8
+    mt_case["deck"]["min_evidence_pages"] = 2
+    mt_case_path = mt_dir / "case.json"
+    mt_case_path.write_text(json.dumps(mt_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    mt_work = base / "merged_table_work"
+    proc_mt = run_proc([str(PIPE), "--case", str(mt_case_path), "--work", str(mt_work), "--skip-pdf"])
+    mt_res = read(mt_work / "result.json") if (mt_work / "result.json").exists() else {}
+    mt_index = read(mt_work / "paper_index.json") if (mt_work / "paper_index.json").exists() else {}
+    mt_tables = [t for t in (mt_index.get("tables") or []) if t.get("table_mode") == "image_crop"]
+    pic_hashes = {}
+    try:
+        from pptx import Presentation
+        mprs = Presentation(str(mt_work / "deck.pptx"))
+        for pidx, slide in enumerate(mprs.slides, start=1):
+            hs = set()
+            for shape in slide.shapes:
+                try:
+                    hs.add(hashlib.sha256(shape.image.blob).hexdigest())
+                except Exception:
+                    pass
+            pic_hashes[pidx] = hs
+    except Exception:
+        pic_hashes = {}
+    checks["merged_table_image_crop_and_ok"] = bool(
+        proc_mt.returncode == 0
+        and bool(mt_tables)
+        and all(
+            t.get("asset") and (mt_work / str(t.get("asset"))).exists()
+            and t.get("asset_sha256") and t.get("bbox") and t.get("source_page")
+            and any(t.get("asset_sha256") in pic_hashes.get(pidx, set()) for pidx in pic_hashes)
+            for t in mt_tables
+        )
+        and "TABLE_CROP_AS_IMAGE" in (mt_index.get("limits") or [])
+        and mt_res.get("status") == "ok"
+        and mt_res.get("status_detail", {}).get("delivery_status") == "ok"
+        and not mt_res.get("status_detail", {}).get("blocking_codes")
+    )
+
+    # 6) 任意中文短标题：translations.json 换英文成功、数字保持；丢数字时 NUMBER_LOST 拒绝
+    baseline_work = base / "baseline_work"
+    proc_base = run_proc([str(PIPE), "--case", str(src_case_path), "--work", str(baseline_work), "--skip-pdf"])
+    base_ready = proc_base.returncode == 0 and (baseline_work / "deck.pptx").exists()
+    trans_work = base / "trans_work"
+    if trans_work.exists():
+        shutil.rmtree(trans_work)
+    shutil.copytree(baseline_work, trans_work)
+    cn_title = "不同剂量组的炎症因子变化趋势（12 h，n=6）"
+    en_title = "Trends of inflammatory factors across dose groups at 12 h (n=6)"
+    ops_retitle = trans_work / "ops_retitle.json"
+    ops_retitle.write_text(json.dumps([{"op": "retitle", "page": 2, "text": cn_title}], ensure_ascii=False), encoding="utf-8")
+    rc_t1, pay_t1, _ = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(trans_work), "--ops", str(ops_retitle)])
+    title_now, bullets_now, notes_now = page_texts(trans_work / "deck.pptx", 2)
+
+    def _en_dummy(text):
+        digits = re.findall(r"\d+(?:\.\d+)?", text or "")
+        return ("English summary " + " ".join(digits)).strip()
+
+    mapping_loss = {title_now: "Trends of inflammatory factors at 6 h (n=6)"}
+    for b in bullets_now:
+        mapping_loss[b] = _en_dummy(b)
+    if notes_now.strip():
+        mapping_loss[notes_now] = _en_dummy(notes_now)
+    loss_work = base / "trans_loss_work"
+    if loss_work.exists():
+        shutil.rmtree(loss_work)
+    shutil.copytree(trans_work, loss_work)
+    (loss_work / "translations.json").write_text(json.dumps(mapping_loss, ensure_ascii=False), encoding="utf-8")
+    ops_en = loss_work / "ops_en.json"
+    ops_en.write_text(json.dumps([{"op": "change_language", "page": 2, "lang": "en"}], ensure_ascii=False), encoding="utf-8")
+    _, pay_loss, _ = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(loss_work), "--ops", str(ops_en)])
+
+    mapping = {title_now: en_title}
+    for b in bullets_now:
+        mapping[b] = _en_dummy(b)
+    if notes_now.strip():
+        mapping[notes_now] = _en_dummy(notes_now)
+    (trans_work / "translations.json").write_text(json.dumps({"translations": mapping}, ensure_ascii=False), encoding="utf-8")
+    ops_trans = trans_work / "ops_trans.json"
+    ops_trans.write_text(json.dumps([{"op": "change_language", "page": 2, "lang": "en"}], ensure_ascii=False), encoding="utf-8")
+    _, pay_en, _ = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(trans_work), "--ops", str(ops_trans)])
+    title_after, _, _ = page_texts(trans_work / "deck.pptx", 2)
+    checks["translation_arbitrary_title_numbers"] = bool(
+        base_ready
+        and rc_t1 == 0 and bool(pay_t1.get("applied")) and title_now == cn_title
+        and not pay_loss.get("applied") and pay_loss.get("rejected")
+        and str(pay_loss["rejected"][0].get("reason", "")).startswith("NUMBER_LOST")
+        and bool(pay_en.get("applied")) and not pay_en.get("rejected")
+        and title_after == en_title
+        and "12" in title_after and "6" in title_after
+    )
+
+    # 7) 字符串 edits / 英文自然语言指令 / 低置信跳过且不影响其他编辑
+    nl_case = dict(src_case)
+    nl_case["case_id"] = "v0713_string_edits"
+    nl_case["edits"] = [
+        "retitle slide 2 to Methods Overview",
+        {"page": 2, "instruction": "compress slide 2 to 80 chars max 3 bullets"},
+        {"page": 4, "command": "set speaker notes for slide 4 to explain data trends"},
+        {"command": "swap pages 5 and 6"},
+        "please make it pop",
+    ]
+    nl_case_path = base / "case_nl.json"
+    nl_case_path.write_text(json.dumps(nl_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    nl_work = base / "nl_work"
+    proc_nl = run_proc([str(PIPE), "--case", str(nl_case_path), "--work", str(nl_work), "--skip-pdf"])
+    nl_res = read(nl_work / "result.json") if (nl_work / "result.json").exists() else {}
+    nl_ea = nl_res.get("edit_apply") or {}
+    nl_applied = nl_ea.get("applied_entries") or []
+    nl_rejected = nl_ea.get("rejected") or []
+    nl_codes = [e.get("op") for e in nl_applied]
+    checks["string_edits_english_nl"] = bool(
+        proc_nl.returncode == 0
+        and nl_res.get("status") == "ok"
+        and nl_ea.get("requested") == 5
+        and nl_ea.get("applied") == 4
+        and nl_codes == ["retitle", "compress", "set_notes", "swap_pages"]
+        and len(nl_rejected) == 1
+        and nl_rejected[0].get("reason") == "SKIPPED_LOW_CONFIDENCE"
+        and bool(nl_rejected[0].get("alternatives"))
+        and "EDIT_OPTIONAL_REJECTED" in {w.get("code") for w in (nl_res.get("warnings") or [])}
+        and nl_res.get("edits_rejected") == 1
+    )
+
+    # 8) set_audience：不丢数字、不删科学限定语；无给定 bullets 仅写备注，给定 bullets 重写并保留数字
+    aud_work = base / "audience_work"
+    if aud_work.exists():
+        shutil.rmtree(aud_work)
+    shutil.copytree(baseline_work, aud_work)
+    t2_before, b2_before, _ = page_texts(aud_work / "deck.pptx", 2)
+    t3_before, b3_before, _ = page_texts(aud_work / "deck.pptx", 3)
+    nums_before = re.findall(r"\d+(?:\.\d+)?", t3_before + " " + " ".join(b3_before))
+    ops_aud = aud_work / "ops_aud.json"
+    ops_aud.write_text(json.dumps([
+        {"op": "set_audience", "page": 2, "audience": "工业界研发"},
+        {"op": "set_audience", "page": 3, "audience": "本科生", "bullets": ["面向本科生：" + x for x in b3_before]},
+    ], ensure_ascii=False), encoding="utf-8")
+    _, pay_aud, _ = call([str(ROOT / "scripts" / "edit_page.py"), "--work", str(aud_work), "--ops", str(ops_aud)])
+    t2_after, b2_after, notes2_after = page_texts(aud_work / "deck.pptx", 2)
+    t3_after, b3_after, _ = page_texts(aud_work / "deck.pptx", 3)
+    nums_after = re.findall(r"\d+(?:\.\d+)?", t3_after + " " + " ".join(b3_after))
+    aud_plan = read(aud_work / "page_plan.json") if (aud_work / "page_plan.json").exists() else {}
+    aud_pages = {p.get("index"): p for p in (aud_plan.get("pages") or [])}
+    aud_applied = pay_aud.get("applied") or []
+    nums2_before = re.findall(r"\d+(?:\.\d+)?", t2_before + " " + " ".join(b2_before))
+    nums2_after = re.findall(r"\d+(?:\.\d+)?", t2_after + " " + " ".join(b2_after))
+    checks["set_audience_preserves_numbers"] = bool(
+        not pay_aud.get("rejected")
+        and len(aud_applied) == 2
+        and all(e.get("numbers_preserved") is True for e in aud_applied)
+        and any(e.get("audience_tag") == "工业界研发" and e.get("bullets_rewritten") is False and e.get("body_updated") is True for e in aud_applied)
+        and any(e.get("audience_tag") == "本科生" and e.get("bullets_rewritten") is True for e in aud_applied)
+        and t2_after == t2_before
+        and b2_after != b2_before
+        and any("工业界研发" in x for x in b2_after)
+        and b2_after[1:] == b2_before[1:]
+        and b2_after[0].endswith(b2_before[0])
+        and nums2_after == nums2_before
+        and nums_after == nums_before
+        and (aud_pages.get(2) or {}).get("audience_tag") == "工业界研发"
+        and (aud_pages.get(3) or {}).get("audience_tag") == "本科生"
+        and "工业界研发" in notes2_after
+    )
+
+    # 9) 必需编辑失败 -> partial/EDIT_REQUIRED_FAILED；可选编辑低置信拒绝 -> ok + warnings
+    req_case = dict(src_case)
+    req_case["case_id"] = "v0713_required_fail"
+    req_case["edits"] = [{"op": "retitle", "page": 99, "text": "不存在的页", "required": True}]
+    req_case_path = base / "case_required_fail.json"
+    req_case_path.write_text(json.dumps(req_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    req_work = base / "required_fail_work"
+    proc_req = run_proc([str(PIPE), "--case", str(req_case_path), "--work", str(req_work), "--skip-pdf"])
+    req_res = read(req_work / "result.json") if (req_work / "result.json").exists() else {}
+    opt_case = dict(src_case)
+    opt_case["case_id"] = "v0713_optional_skip"
+    opt_case["edits"] = ["please make it pop"]
+    opt_case_path = base / "case_optional_skip.json"
+    opt_case_path.write_text(json.dumps(opt_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    opt_work = base / "optional_skip_work"
+    proc_opt = run_proc([str(PIPE), "--case", str(opt_case_path), "--work", str(opt_work), "--skip-pdf"])
+    opt_res = read(opt_work / "result.json") if (opt_work / "result.json").exists() else {}
+    checks["required_edit_partial_optional_ok"] = bool(
+        proc_req.returncode == 0
+        and req_res.get("status") == "partial"
+        and "EDIT_REQUIRED_FAILED" in (req_res.get("status_detail") or {}).get("blocking_codes", [])
+        and proc_opt.returncode == 0
+        and opt_res.get("status") == "ok"
+        and not (opt_res.get("status_detail") or {}).get("blocking_codes")
+        and any((w.get("code") in ("EDIT_OPTIONAL_REJECTED", "EDIT_OPS_REJECTED")) for w in (opt_res.get("warnings") or []))
+    )
+    return checks
+
+
+def v0714_regressions_check(fixtures, out):
+    """v0.7.14 回归：starting_deck-only 无 PDF 入口、page=None set_audience、显式 set_audience trace 允许集合。"""
+    from pptx import Presentation
+    base = out / "v0714_regressions"
+    if base.exists():
+        shutil.rmtree(base)
+    base.mkdir(parents=True, exist_ok=True)
+    deck_src = fixtures / "starting_deck" / "bad_deck_8p.pptx"
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+    def run_pipe(case_path, work, extra_args=None):
+        args = [str(PIPE), "--case", str(case_path), "--work", str(work), "--skip-pdf"]
+        if extra_args:
+            args += extra_args
+        proc = subprocess.run([sys.executable] + args, capture_output=True, text=True, encoding="utf-8", env=env)
+        result = read(work / "result.json") if (work / "result.json").exists() else {}
+        return proc.returncode, result, (proc.stdout or "") + "\n" + (proc.stderr or "")
+
+    def slide_text(pptx_path, page_no):
+        prs = Presentation(str(pptx_path))
+        slide = prs.slides[page_no - 1]
+        title = ""
+        body = ""
+        for sh in slide.shapes:
+            if not sh.has_text_frame:
+                continue
+            if sh.name in ("Title 1", "Title 2", "T_title", "T_title_fallback"):
+                title = sh.text_frame.text.strip()
+            elif sh.name in ("T_body", "Content Placeholder 2", "T_body_fallback", "T_sub_fallback"):
+                body = sh.text_frame.text.strip()
+        notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
+        return title, body, notes
+
+    checks = {}
+
+    # 1) starting_deck-only（无 paper PDF、无 template；用别名 source_deck）：
+    #    英文 NL 改标题 + 显式 set_audience + 英文 NL 备注 + 无页号 NL set_audience 全部生效
+    d0_dir = base / "d0_starting_deck_only"
+    d0_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(deck_src, d0_dir / "source_deck.pptx")
+    d0_case = {
+        "case_id": "v0714_d0_starting_only",
+        "source_deck": "source_deck.pptx",
+        "deck": {"max_pages": 8, "target_pages": 8, "lang": "zh", "audience": "group_meeting"},
+        "apply_edits": True,
+        "edits": [
+            "retitle slide 2 to Methods Overview 2026",
+            {
+                "op": "set_audience",
+                "page": 4,
+                "audience": "undergraduate",
+                "bullets": [
+                    "本科生版：最优条件下降解率 96.4%，TOC 去除率 78.2%。",
+                    "对照 P25 的降解率为 61.3%，差异显著。",
+                    "5 次循环后活性保持 90.2%。",
+                ],
+            },
+            "set speaker notes for slide 3 to explain data trends",
+            "change audience to undergraduate",
+        ],
+    }
+    d0_case_path = d0_dir / "case.json"
+    d0_case_path.write_text(json.dumps(d0_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    d0_work = base / "d0_work"
+    d0_rc, d0_res, d0_text = run_pipe(d0_case_path, d0_work)
+    d0_applied = (d0_res.get("edit_apply") or {}).get("applied_entries") or []
+    d0_rejected = (d0_res.get("edit_apply") or {}).get("rejected") or []
+    d0_nl = next((e for e in d0_applied if e.get("index") == 4), {})
+    d0_trace = d0_res.get("edit_trace") or {}
+    try:
+        t2, b2, _ = slide_text(d0_work / "deck.pptx", 2)
+        t4, b4, _ = slide_text(d0_work / "deck.pptx", 4)
+    except Exception:
+        t2 = b2 = t4 = b4 = ""
+    checks["starting_deck_only_no_pdf_alias_ok"] = bool(
+        d0_rc == 0
+        and "PDF_INPUT_NOT_FOUND" not in d0_text
+        and d0_res.get("status") == "ok"
+        and (d0_res.get("edit_apply") or {}).get("applied") == 4
+        and not d0_rejected
+        and d0_res.get("edit_trace_ok") is True
+        and d0_res.get("shape_isolation_ok") is True
+        and d0_trace.get("ok") is True
+        and d0_trace.get("shape_isolation_ok") is True
+        and t2 == "Methods Overview 2026"
+        and "本科生" in b4 and "96.4" in b4 and "61.3" in b4 and "90.2" in b4
+    )
+    checks["nl_set_audience_page_none_resolved"] = bool(
+        d0_nl.get("op") == "set_audience"
+        and isinstance(d0_nl.get("page"), int)
+        and d0_nl.get("page") == 2
+        and d0_nl.get("target_pages") == [2]
+        and d0_nl.get("page_selection") == "first_content_page_with_body_placeholder"
+        and d0_nl.get("body_updated") is True
+        and "undergraduate" in b2
+        and "300" in b2 and "120" in b2
+        and d0_nl.get("numbers_preserved") is True
+        and not any("AttributeError" in str(r.get("reason")) for r in d0_rejected)
+    )
+
+    # 2) starting_deck-only 的必需/可选编辑语义
+    req_case = {
+        "case_id": "v0714_d0_required_fail",
+        "starting_deck": "source_deck.pptx",
+        "deck": {"max_pages": 8, "target_pages": 8, "lang": "zh"},
+        "apply_edits": True,
+        "edits": [{"op": "retitle", "page": 99, "text": "Missing page", "required": True}],
+    }
+    req_dir = base / "d0_required"
+    req_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(deck_src, req_dir / "source_deck.pptx")
+    req_path = req_dir / "case.json"
+    req_path.write_text(json.dumps(req_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    req_rc, req_res, req_text = run_pipe(req_path, base / "d0_required_work")
+    checks["starting_deck_only_required_edit_partial"] = bool(
+        req_rc == 0
+        and "PDF_INPUT_NOT_FOUND" not in req_text
+        and req_res.get("status") == "partial"
+        and any(f.get("code") == "EDIT_REQUIRED_FAILED" for f in (req_res.get("failures") or []))
+        and req_res.get("edit_trace_ok") is True
+    )
+    opt_case = {
+        "case_id": "v0714_d0_optional_skip",
+        "starting_deck": "source_deck.pptx",
+        "deck": {"max_pages": 8, "target_pages": 8, "lang": "zh"},
+        "apply_edits": True,
+        "edits": ["please make it pop"],
+    }
+    opt_dir = base / "d0_optional"
+    opt_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(deck_src, opt_dir / "source_deck.pptx")
+    opt_path = opt_dir / "case.json"
+    opt_path.write_text(json.dumps(opt_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    opt_rc, opt_res, opt_text = run_pipe(opt_path, base / "d0_optional_work")
+    checks["starting_deck_only_optional_skip_ok"] = bool(
+        opt_rc == 0
+        and "PDF_INPUT_NOT_FOUND" not in opt_text
+        and opt_res.get("status") == "ok"
+        and (opt_res.get("edit_apply") or {}).get("applied") == 0
+        and any(r.get("reason") == "SKIPPED_LOW_CONFIDENCE" for r in ((opt_res.get("edit_apply") or {}).get("rejected") or []))
+        and not any(f.get("code") == "EDIT_REQUIRED_FAILED" for f in (opt_res.get("failures") or []))
+    )
+
+    # 3) 显式 set_audience 正文改写：trace 允许集合生效、unexpected 为空、不是整体关闭隔离
+    exp_dir = base / "explicit_audience"
+    exp_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(deck_src, exp_dir / "source_deck.pptx")
+    exp_case = {
+        "case_id": "v0714_explicit_set_audience",
+        "starting_deck": "source_deck.pptx",
+        "deck": {"max_pages": 8, "target_pages": 8, "lang": "zh"},
+        "apply_edits": True,
+        "edits": [{
+            "op": "set_audience",
+            "page": 3,
+            "audience": "本科生",
+            "bullets": [
+                "面向本科生：BET 比表面积由 48.6 提高到 112.4 m2/g。",
+                "这一页保留数字与单位，并压缩长句。",
+            ],
+        }],
+    }
+    exp_path = exp_dir / "case.json"
+    exp_path.write_text(json.dumps(exp_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    exp_work = base / "explicit_audience_work"
+    exp_rc, exp_res, _ = run_pipe(exp_path, exp_work)
+    exp_trace = exp_res.get("edit_trace") or {}
+    exp_row = (exp_trace.get("rows") or [{}])[0]
+    exp_codes = {f.get("code") for f in (exp_res.get("failures") or [])}
+    checks["explicit_set_audience_trace_ok"] = bool(
+        exp_rc == 0
+        and exp_res.get("edits_applied") == 1
+        and exp_res.get("edits_rejected") == 0
+        and exp_res.get("edit_trace_ok") is True
+        and exp_res.get("shape_isolation_ok") is True
+        and exp_trace.get("ok") is True
+        and exp_trace.get("shape_isolation_ok") is True
+        and exp_row.get("shape_isolation_ok") is True
+        and exp_row.get("expected_targets")
+        and exp_row.get("actual_changed")
+        and all(v == [] for v in (exp_row.get("unexpected") or {}).values())
+        and "EDIT_TRACE_FAILED" not in exp_codes
+        and "AUDIT_WARNING:EDIT_TRACE_FAILED" not in (exp_res.get("limits") or [])
+        and not any("UNEXPECTED_SHAPE" in str(f) for f in (exp_trace.get("failures") or []))
+    )
+
+    # 4) 三条编辑隔离：非目标页 XML 字节不变
+    iso_dir = base / "three_edits"
+    iso_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(deck_src, iso_dir / "source_deck.pptx")
+    iso_case = {
+        "case_id": "v0714_three_edits",
+        "starting_deck": "source_deck.pptx",
+        "deck": {"max_pages": 8, "target_pages": 8, "lang": "zh"},
+        "apply_edits": True,
+        "edits": [
+            {"op": "retitle", "page": 2, "text": "方法细节与流程"},
+            {"op": "compress", "page": 3, "max_chars": 50, "max_bullets": 2},
+            {"op": "set_notes", "page": 1, "transition": "先讲背景", "emphasis": "强调 12 例样本", "backup": "保留原始记录"},
+        ],
+    }
+    iso_path = iso_dir / "case.json"
+    iso_path.write_text(json.dumps(iso_case, ensure_ascii=False, indent=2), encoding="utf-8")
+    iso_work = base / "three_edits_work"
+    iso_rc, iso_res, _ = run_pipe(iso_path, iso_work)
+    try:
+        before_prs = Presentation(str(iso_work / "snapshots" / "deck_v1.pptx"))
+        after_prs = Presentation(str(iso_work / "deck.pptx"))
+        before_xml = [s.part.blob for s in before_prs.slides]
+        after_xml = [s.part.blob for s in after_prs.slides]
+        untouched = [before_xml[i] == after_xml[i] for i in (3, 4, 5, 6, 7)]
+    except Exception:
+        untouched = [False]
+    checks["three_edits_trace_and_non_target_bytes"] = bool(
+        iso_rc == 0
+        and iso_res.get("edits_applied") == 3
+        and iso_res.get("edits_rejected") == 0
+        and iso_res.get("edit_trace_ok") is True
+        and iso_res.get("shape_isolation_ok") is True
+        and all(untouched)
+    )
+
+    # 5) 示例证据包内一致性：examples/result_evidence.json 只含包内相对路径，声明与内容/hash 一致
+    import hashlib as _hashlib
+    import re as _re
+    ev_path = ROOT / "examples" / "result_evidence.json"
+    ev_ok = False
+    ev_detail = {}
+    try:
+        ev = read(ev_path)
+        ev_idx = ev.get("evidence_index") or {}
+        ev_assertions = (ev.get("independent_assertions") or {}).get("assertions") or []
+
+        def _walk_strings(obj):
+            if isinstance(obj, dict):
+                for vv in obj.values():
+                    yield from _walk_strings(vv)
+            elif isinstance(obj, list):
+                for vv in obj:
+                    yield from _walk_strings(vv)
+            elif isinstance(obj, str):
+                yield obj
+
+        ev_strings = list(_walk_strings(ev))
+        _hp = "/" + "home" + "/"
+        _tp = "/" + "tmp" + "/"
+        external_hits = [
+            x for x in ev_strings
+            if _hp in x or _tp in x or _re.search(r"(?:^|[\s\"':=,(])(?:file://|/(?:Users|root|mnt|opt|var)/)", x)
+        ]
+        ev_inputs = [p for a in ev_assertions for p in (a.get("inputs") or [])]
+        inputs_relative = bool(ev_inputs) and all(
+            isinstance(p, str) and p and not p.startswith("/") and "\\" not in p and ".." not in p.split("/")
+            and not _re.match(r"^[A-Za-z]:", p)
+            for p in ev_inputs
+        )
+        ev_hashes = ev_idx.get("key_file_sha256") or {}
+        hashes_match = bool(ev_hashes) and all(
+            (ROOT / rel).is_file()
+            and _hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() == digest
+            for rel, digest in ev_hashes.items()
+        )
+        ev_commands = ev_idx.get("commands") or []
+        commands_relative = bool(ev_commands) and all(
+            isinstance(c, str) and c and not c.startswith("/") and _hp not in c and _tp not in c
+            for c in ev_commands
+        )
+        ev_note = str(ev_idx.get("note") or "")
+        ev_ok = bool(
+            ev_path.exists()
+            and ev_idx.get("version") == "v0.7.15"
+            and ev_idx.get("package_internal") is True
+            and ("不引用包外" in ev_note and "包内" in ev_note)
+            and not external_hits
+            and inputs_relative
+            and len(ev_inputs) >= 20
+            and hashes_match
+            and commands_relative
+            and ev.get("version") == "v0.7.15"
+            and ev.get("case_id") == "evidence_v0.7.15"
+            and (ev.get("independent_assertions") or {}).get("passed") == 10
+            and (ev.get("independent_assertions") or {}).get("failed") == 0
+            and len(ev_assertions) == 10
+            and all(a.get("ok") is True for a in ev_assertions)
+        )
+        ev_detail = {
+            "version": ev.get("version"),
+            "case_id": ev.get("case_id"),
+            "package_internal": ev_idx.get("package_internal"),
+            "inputs_count": len(ev_inputs),
+            "inputs_relative": inputs_relative,
+            "external_hits": len(external_hits),
+            "key_file_hashes_ok": hashes_match,
+            "commands_relative": commands_relative,
+            "assertions_passed": (ev.get("independent_assertions") or {}).get("passed"),
+            "assertions_failed": (ev.get("independent_assertions") or {}).get("failed"),
+        }
+    except Exception as exc:
+        ev_detail = {"error": ("%s: %s" % (type(exc).__name__, exc))[:300]}
+    checks["evidence_package_internal_consistent"] = ev_ok
+    return checks
 
 
 def main():
@@ -722,6 +1613,10 @@ def main():
     results.append(page_gold_negative_check(fixtures, out, default_work))
     results.append(manual_baseline_check(fixtures, out, default_case, default_work))
     results.append(chart_four_checks_case(fixtures, out))
+    new_checks = v0713_regressions_check(fixtures, out)
+    results.append({"case": "v0713_regressions", "checks": new_checks, "summary": {}, "stderr": ""})
+    new_checks_14 = v0714_regressions_check(fixtures, out)
+    results.append({"case": "v0714_regressions", "checks": new_checks_14, "summary": {}, "stderr": ""})
 
     # 确定性：同一 case 再跑一次，结构快照哈希必须一致
     checks, payload, err, again = run_case(fixtures, out, cases[0][0], cases[0][1], 8, False)

@@ -208,7 +208,7 @@ def _display_argv(argv):
 
 
 def platform_info():
-    """返回平台渲染器的命令、来源与是否为测试桩。
+    """返回运行环境渲染器的命令、来源与是否为测试桩。
 
     产物必须自己说清“真机”还是“桩”：OFFICE_RENDERER 指向
     fake_office_renderer.py，或显式 OFFICE_RENDERER_STUB=1 时，
@@ -258,7 +258,7 @@ def platform_info():
 
 
 def platform_commands():
-    """平台资源清单里的 office-renderer；也允许用 OFFICE_RENDERER 指定 argv。"""
+    """运行环境资源清单里的 office-renderer；也允许用 OFFICE_RENDERER 指定 argv。"""
     return platform_info()["raw_commands"]
 
 
@@ -287,7 +287,7 @@ def export_with_platform(pptx_path, pdf_path):
 
 
 def export_chain(pptx_path, pdf_path):
-    """平台 office-renderer → 本机 soffice → PowerPoint COM；结果带完整尝试链。"""
+    """office-renderer → 本机 soffice → PowerPoint COM；结果带完整尝试链。"""
     attempts = []
     if platform_commands():
         ok, method, chain = export_with_platform(pptx_path, pdf_path)

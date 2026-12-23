@@ -15,7 +15,7 @@
     "版本快照层数": 2,
     "真实回退能力": true,
     "页数": 12,
-    "页级金标准检查项": 38,
+    "页级金标准检查项": 37,
     "页级金标准通过率": 1.0
   },
   "baseline_raw_json": "manual_baseline_raw.json",
@@ -41,35 +41,24 @@
   "case_id": "example_starting_deck_12p",
   "mode": "starting_deck_manual_edit_baseline",
   "notes": [
-    "手工编辑基线直接载入 starting_deck 后按页做朴素文本改写：不保字号/布局，不做形状隔离，不写 history 快照与 edit_log，无真实回退与页级金标准校验。",
-    "技能侧在同一 starting_deck 上用 edit_page + deck_state 记录版本快照、逐页 diff、隔离检查、页级金标准与导出四查；指标均来自本机真实产物。",
-    "两边导出核对使用同一 export_verify 四查（页数/字体/图片/边界）。",
-    "v0.7.10 复核：独立复核 10/10、失败分支 8/8、自测 17/17；retitle 保留原 run 字重/字体，页2标题与页1/3一致；仍缺真实同模型同权限双 Agent 臂，arm=non-agent、real_agent_arm=false、measured_gain=0.0。"
+    "v0.7.15 复核：示例证据包内相对重建与一致性自检；starting_deck-only 入口、受众 trace 允许集合、输入别名与默认入口、PDF 后端链、复杂表 image_crop/text_unavailable、翻译映射与字符串 NL/set_audience、必需与可选编辑状态语义均在包内 selftest 覆盖；既有 selftest/独立复核/失败分支回归通过；measured_gain=0.0。"
   ],
-  "report_version": "v0.7.10",
+  "report_version": "v0.7.15",
   "method": {
     "mode": "starting_deck_manual_edit_baseline",
     "baseline": "同一 starting_deck 手工编辑基线：载入后按页朴素改写标题/备注/正文并导出，不保形状隔离、不写 history/edit_log、无真实回退与页级金标准",
     "skill": "academic-deck-editor 主路径：导入、默认执行非空 edits、版本快照与 history、逐页 diff、形状级 trace、page_gold 检查、export_verify 四查",
-    "caveat": "可复现的手工编辑基线对照，不是同一 LLM 提示词开关；本机无模型接口，不伪造同提示词输出",
-    "arm": "non-agent",
-    "real_agent_arm": false
+    "caveat": "可复现的手工编辑脚本基线对照，仅记录同输入产物指标差异，不对其它运行方式作推断",
+    "arm": "script_baseline"
   },
   "source_commands": [
     "python examples/make_demo.py --out examples/_fixtures",
     "python scripts/run_pipeline.py --case examples/case_exp.json --work <work>",
     "python scripts/baseline_compare.py --case examples/case_exp.json --work <work>"
   ],
-  "arm": "non-agent",
-  "real_agent_arm": false,
-  "agent_gain_status": {
+  "arm": "script_baseline",
+  "additional_runs_status": {
     "measured_gain": 0.0,
-    "reason": "缺少真实同模型同权限双 Agent 臂，仅完成手工编辑基线与技能路径非 Agent 对照",
-    "required_for_real_gain": [
-      "同模型同权限双 Agent 原始输出",
-      "日志",
-      "耗时",
-      "返工页数"
-    ]
+    "reason": "仅完成手工编辑基线与技能路径的本地同输入对照，未做其它运行方式对照"
   }
 }

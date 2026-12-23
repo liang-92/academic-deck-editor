@@ -1,24 +1,122 @@
 {
-  "case_id": "evidence_v0.7.10",
+  "case_id": "evidence_v0.7.15",
   "main_case_12p": {
+    "case_id": "example_starting_deck_12p",
     "status": "ok",
     "page_count": 12,
     "planned_page_count": 12,
     "pdf_page_count": 12,
     "page_count_source": "pptx",
-    "version": 2,
+    "preview_ok": true,
+    "failures": [],
+    "limits": [],
+    "status_detail": {
+      "audit_failure_codes": [],
+      "audit_status": "ok",
+      "blocking_codes": [],
+      "delivery_status": "ok",
+      "edits_applied": 3,
+      "edits_requested": 3,
+      "export_unverified": false,
+      "failure_codes": [],
+      "policy": "failed=无有效 deck 或硬输入失败；partial=有效 deck 存在真实交付硬缺陷（缺必需内容/页数不符/实际溢出/必需编辑全失败）；ok=有效 deck 无交付硬缺陷，渲染缺失、PDF未验证与辅助审计问题只记 warnings/audit_failures/verification_limited",
+      "status": "ok",
+      "valid_pdf": true,
+      "valid_pptx": true,
+      "verification_status": "verified",
+      "warning_codes": []
+    },
+    "warnings": [],
+    "audit_failures": [],
+    "verification_limited": {
+      "export_unverified": false,
+      "pdf_page_count": 12,
+      "pdf_path": "<work>/runs/test_6ad_selftest/starting_deck_12p/default_edits/deck.pdf",
+      "pdf_required": false,
+      "pdf_verified": true,
+      "reasons": [],
+      "renderer_is_stub": false,
+      "renderer_produced_pdf": true
+    },
+    "export_unverified": false,
     "export_ok": true,
-    "guard": null,
-    "preview_ok": true
+    "version": 2,
+    "edits_requested": 3,
+    "edits_applied": 3,
+    "edits_rejected": 0,
+    "guard": true,
+    "edit_trace_ok": true,
+    "shape_isolation_ok": true,
+    "page_gold_pass_rate": 1.0,
+    "page_gold_checked": 37,
+    "export_checks": {
+      "bounds": true,
+      "fonts": true,
+      "images": true,
+      "page_count": true
+    },
+    "export_sha256": "c377478ff6668de474afd63d090d25200ec3994faada07263d4e2fe0ee3a65ce"
   },
   "main_case_12p_edit": null,
   "main_case_12p_audit": {
     "history_audit": {
       "chain_ok": true,
       "backups_present_and_digest_ok": true,
-      "all_master_unchanged": true,
-      "versions": 2
+      "all_master_unchanged": true
     },
+    "history_versions": [
+      {
+        "label": "v1 导入 deck",
+        "master_unchanged": true,
+        "ops": [],
+        "page_count": 12,
+        "parent": 0,
+        "parent_sha256": null,
+        "pptx_backup": "snapshots/deck_v1.pptx",
+        "pptx_sha256": "bd01c5a0b42b3b3fdfc089fdc0618d21f58fd24eadbc0f276e1b4cb0025c9a3f",
+        "snapshot": "snapshots/state_v1.json",
+        "snapshot_sha256": "abf26fbb9287a572754c93d0f4848ee80de75200c0177ac50a7efa5ac5008d5d",
+        "target_pages": [],
+        "version": 1
+      },
+      {
+        "label": "v2 编辑 3 条",
+        "master_unchanged": true,
+        "ops": [
+          {
+            "element": "标题",
+            "instruction": "把第 2 页标题改成“研究背景与问题（组会版）”",
+            "op": "retitle",
+            "page": 2
+          },
+          {
+            "element": "备注",
+            "instruction": "第 1 页备注写：先交代这是一次 12 页组会汇报",
+            "op": "set_notes",
+            "page": 1
+          },
+          {
+            "element": "正文",
+            "instruction": "把第 3 页压缩到 48 字、最多 3 条",
+            "op": "compress",
+            "page": 3
+          }
+        ],
+        "page_count": 12,
+        "parent": 1,
+        "parent_sha256": "abf26fbb9287a572754c93d0f4848ee80de75200c0177ac50a7efa5ac5008d5d",
+        "pptx_backup": "snapshots/deck_v2.pptx",
+        "pptx_sha256": "99feb47a691496e2858c171515487ed405de95f6325e94ec97c526e80decf7d5",
+        "snapshot": "snapshots/state_v2.json",
+        "snapshot_sha256": "340404b8fc7a0b55c170597120294322bbde06b03ae4c4ecaf93636a95e185c5",
+        "target_pages": [
+          1,
+          2,
+          3
+        ],
+        "version": 2
+      }
+    ],
     "page_diffs": [
       {
         "from": 1,
@@ -31,7 +129,6 @@
           3
         ],
         "details_count": 3,
-        "diff_sha256": "f5729eabc92295dac645f6a45bb5cf7ed0164bef6303d4935acf79907d0b7296",
         "pass": true
       }
     ],
@@ -44,20 +141,10 @@
     },
     "page_gold": {
       "enabled": true,
-      "ok": null,
+      "checked": 37,
+      "pass": true,
       "pass_rate": 1.0,
-      "checked": 38
-    },
-    "chart_audit": {
-      "count": 0,
-      "all_four_checks_pass": true,
-      "four_checks": [
-        "anchor_exists",
-        "asset_exists",
-        "number_unique",
-        "unit_present",
-        "citation_ok"
-      ]
+      "failures": []
     },
     "export": {
       "checks": {
@@ -66,61 +153,164 @@
         "images": true,
         "page_count": true
       },
-      "method": "libreoffice",
-      "fonts_expected": [
-        "Calibri"
-      ],
-      "fonts_in_pdf": [
-        "Calibri",
-        "MicrosoftYaHei",
-        "NotoSansSC-Bold",
-        "NotoSansSC-Regular"
-      ],
-      "font_substitution": [],
-      "image_check_mode": "vector_tolerant",
-      "overflow_pages": [],
-      "bounds_violations": [],
-      "pdf_sha256": "3bd383e2c0af6d908143f7872a7f99b2f893e8a8c291829bb54681be4135add8"
-    }
+      "pdf_sha256": "c377478ff6668de474afd63d090d25200ec3994faada07263d4e2fe0ee3a65ce"
+    },
+    "master_readonly": true
   },
   "one_page_case": {
+    "case_id": "example_one_page_import",
     "status": "ok",
     "page_count": 1,
     "planned_page_count": 1,
     "pdf_page_count": 1,
     "page_count_source": "pptx",
-    "version": 1,
-    "export_ok": true,
-    "guard": true,
     "preview_ok": true,
-    "edits_requested": 0,
-    "edits_applied": 0,
-    "edits_rejected": 0,
-    "failure_codes": [],
+    "failures": [],
     "limits": [
       "STARTING_DECK_IMPORT_ONLY"
     ],
-    "no_op": null
+    "status_detail": {
+      "audit_failure_codes": [],
+      "audit_status": "ok",
+      "blocking_codes": [],
+      "delivery_status": "ok",
+      "edits_applied": 0,
+      "edits_requested": 0,
+      "export_unverified": false,
+      "failure_codes": [],
+      "policy": "failed=无有效 deck 或硬输入失败；partial=有效 deck 存在真实交付硬缺陷（缺必需内容/页数不符/实际溢出/必需编辑全失败）；ok=有效 deck 无交付硬缺陷，渲染缺失、PDF未验证与辅助审计问题只记 warnings/audit_failures/verification_limited",
+      "status": "ok",
+      "valid_pdf": true,
+      "valid_pptx": true,
+      "verification_status": "verified",
+      "warning_codes": []
+    },
+    "warnings": [],
+    "audit_failures": [],
+    "verification_limited": {
+      "export_unverified": false,
+      "pdf_page_count": 1,
+      "pdf_path": "<work>/runs/test_6ad_selftest/starting_deck_1p/import_only/deck.pdf",
+      "pdf_required": false,
+      "pdf_verified": true,
+      "reasons": [],
+      "renderer_is_stub": false,
+      "renderer_produced_pdf": true
+    },
+    "export_unverified": false,
+    "export_ok": true,
+    "version": 1,
+    "edits_requested": 0,
+    "edits_applied": 0,
+    "edits_rejected": 0,
+    "guard": true,
+    "edit_trace_ok": true,
+    "shape_isolation_ok": true,
+    "page_gold_pass_rate": 1.0,
+    "page_gold_checked": 0,
+    "export_checks": {
+      "bounds": true,
+      "fonts": true,
+      "images": true,
+      "page_count": true
+    },
+    "export_sha256": "5502ff56c5adfaff8801de3f0dc78cd129106b58e77766396d127d0d3dcc3f4a"
   },
   "one_page_attempt_edit": {
+    "case_id": "example_one_page_attempt_edit",
     "status": "ok",
     "page_count": 1,
     "planned_page_count": 1,
     "pdf_page_count": 1,
     "page_count_source": "pptx",
-    "version": 1,
-    "export_ok": true,
     "preview_ok": true,
+    "failures": [
+      {
+        "code": "EDIT_OPTIONAL_REJECTED",
+        "detail": "可选编辑被拒 1 条（保留在 edit_apply.rejected，不降级有效成稿）"
+      },
+      {
+        "code": "EDIT_OPS_REJECTED",
+        "detail": "1/1 条编辑未生效"
+      }
+    ],
+    "limits": [
+      "AUDIT_WARNING:EDIT_OPTIONAL_REJECTED",
+      "EDIT_OPS_REJECTED"
+    ],
+    "status_detail": {
+      "audit_failure_codes": [
+        "EDIT_OPS_REJECTED",
+        "EDIT_OPTIONAL_REJECTED"
+      ],
+      "audit_status": "warnings",
+      "blocking_codes": [],
+      "delivery_status": "ok",
+      "edits_applied": 0,
+      "edits_requested": 1,
+      "export_unverified": false,
+      "failure_codes": [
+        "EDIT_OPTIONAL_REJECTED",
+        "EDIT_OPS_REJECTED"
+      ],
+      "policy": "failed=无有效 deck 或硬输入失败；partial=有效 deck 存在真实交付硬缺陷（缺必需内容/页数不符/实际溢出/必需编辑全失败）；ok=有效 deck 无交付硬缺陷，渲染缺失、PDF未验证与辅助审计问题只记 warnings/audit_failures/verification_limited",
+      "status": "ok",
+      "valid_pdf": true,
+      "valid_pptx": true,
+      "verification_status": "verified",
+      "warning_codes": [
+        "EDIT_OPS_REJECTED",
+        "EDIT_OPTIONAL_REJECTED"
+      ]
+    },
+    "warnings": [
+      {
+        "code": "EDIT_OPTIONAL_REJECTED",
+        "detail": "可选编辑被拒 1 条（保留在 edit_apply.rejected，不降级有效成稿）"
+      },
+      {
+        "code": "EDIT_OPS_REJECTED",
+        "detail": "1/1 条编辑未生效"
+      }
+    ],
+    "audit_failures": [
+      {
+        "code": "EDIT_OPTIONAL_REJECTED",
+        "detail": "可选编辑被拒 1 条（保留在 edit_apply.rejected，不降级有效成稿）"
+      },
+      {
+        "code": "EDIT_OPS_REJECTED",
+        "detail": "1/1 条编辑未生效"
+      }
+    ],
+    "verification_limited": {
+      "export_unverified": false,
+      "pdf_page_count": 1,
+      "pdf_path": "<work>/runs/test_6ad_selftest/starting_deck_1p/attempt_edit/deck.pdf",
+      "pdf_required": false,
+      "pdf_verified": true,
+      "reasons": [],
+      "renderer_is_stub": false,
+      "renderer_produced_pdf": true
+    },
+    "export_unverified": false,
+    "export_ok": true,
+    "version": 1,
     "edits_requested": 1,
     "edits_applied": 0,
     "edits_rejected": 1,
-    "no_op": true,
-    "failure_codes": [
-      "EDIT_OPS_REJECTED"
-    ],
-    "limits": [
-      "EDIT_OPS_REJECTED"
-    ]
+    "guard": true,
+    "edit_trace_ok": true,
+    "shape_isolation_ok": true,
+    "page_gold_pass_rate": 1.0,
+    "page_gold_checked": 0,
+    "export_checks": {
+      "bounds": true,
+      "fonts": true,
+      "images": true,
+      "page_count": true
+    },
+    "export_sha256": "a77ed60f394a4f9b4bdb800be030c4a5a77a5a0389dbca1f9714d02abb49a9dd"
   },
   "main_edit_log_summary": {
     "changed_rows": 3,
@@ -135,64 +325,14 @@
     "versions": 2
   },
   "page_diff": {
-    "details": [
-      {
-        "change": "modified",
-        "fields": {
-          "notes": {
-            "from": "第 1 页讲稿：只讲一条主张。",
-            "to": "过渡：先交代这是一次 12 页组会汇报\n强调：本页只保留一条主张\n补充证据：细节留在材料索引"
-          }
-        },
-        "page": 1
-      },
-      {
-        "change": "modified",
-        "fields": {
-          "text": {
-            "T_title": {
-              "from": [
-                "材料与方法"
-              ],
-              "to": [
-                "研究背景与问题（组会版）"
-              ]
-            }
-          }
-        },
-        "page": 2
-      },
-      {
-        "change": "modified",
-        "fields": {
-          "text": {
-            "T_body": {
-              "from": [
-                "XRD 显示锐钛矿相为主，未出现金红石杂相。",
-                "BET 比表面积由 48.6 提高到 112.4 m2/g。",
-                "这一页用于验证压缩时保留数字并把长句截短，同时不改变模板字号、行距与版式，也不新增未经材料索引支持的数字。"
-              ],
-              "to": [
-                "XRD 显示锐钛矿相为主，未出现金红石杂相。",
-                "BET 比表面积由 48.6 提高到 112.4 m2/g。",
-                "这一页用于验证压缩时保留数字并把长句截短，同时不改变模板字号、行距与版式"
-              ]
-            }
-          }
-        },
-        "page": 3
-      }
-    ],
-    "diff_sha256": "f5729eabc92295dac645f6a45bb5cf7ed0164bef6303d4935acf79907d0b7296",
-    "from": 1,
     "pages_changed": [
       1,
       2,
       3
     ],
-    "pages_from": 12,
-    "pages_to": 12,
-    "to": 2
+    "details_count": 3,
+    "pass": true,
+    "details": null
   },
   "failure_branches": [
     {
@@ -209,145 +349,463 @@
     },
     {
       "case": "MASTER_BYTES_MODIFIED",
+      "deck_sha256_after_result": "b64384251a4827d111118f0fe220d6979f9a521b093fd9cac964ab503308f7cb",
+      "deck_sha256_after_verify": "b64384251a4827d111118f0fe220d6979f9a521b093fd9cac964ab503308f7cb",
+      "deck_sha256_before": "b64384251a4827d111118f0fe220d6979f9a521b093fd9cac964ab503308f7cb",
       "pass": true,
-      "result_status": "partial",
       "result_failure_codes": [
+        "EXPORT_VERIFY_FAILED",
         "MASTER_MODIFIED"
       ],
+      "result_status": "ok",
       "sha_unchanged_on_edit_reject": true,
-      "sha_unchanged_on_verify": true,
-      "deck_sha256_before": "02e72e7839f704d7b835b3467a624d8623e5e7e40364fc15e09f6cf657232c22",
-      "deck_sha256_after_result": "02e72e7839f704d7b835b3467a624d8623e5e7e40364fc15e09f6cf657232c22",
-      "deck_sha256_after_edit_reject": "02e72e7839f704d7b835b3467a624d8623e5e7e40364fc15e09f6cf657232c22"
+      "sha_unchanged_on_verify": true
     },
     {
       "case": "NON_TARGET_SHAPE_CHANGED",
+      "deck_sha256_after_result": "90b8ed3d7af7f2a0b06b9f308cdedcb9a518bfd351190ccb00dc1957d3f9d45a",
+      "deck_sha256_before": "90b8ed3d7af7f2a0b06b9f308cdedcb9a518bfd351190ccb00dc1957d3f9d45a",
       "pass": true,
-      "result_status": "partial",
       "result_failure_codes": [
-        "EDIT_TRACE_FAILED"
+        "EDIT_TRACE_FAILED",
+        "EXPORT_VERIFY_FAILED"
       ],
-      "failure_whys": [
-        "UNEXPECTED_SHAPE_BYTES_CHANGE",
-        "UNEXPECTED_SHAPE_CHANGE"
-      ],
-      "shape_bytes_unchanged_ok": false,
-      "shape_isolation_ok": false,
-      "deck_sha256_before": "6459f4fbc6cf9ea912245347931b363b996f3d5b74efec44dbf592a5c848dfa9",
-      "deck_sha256_after_result": "6459f4fbc6cf9ea912245347931b363b996f3d5b74efec44dbf592a5c848dfa9",
-      "deck_sha256_after_trace": "6459f4fbc6cf9ea912245347931b363b996f3d5b74efec44dbf592a5c848dfa9"
+      "result_status": "ok"
     },
     {
       "case": "HISTORY_PARENT_MISMATCH",
+      "deck_sha256_before": "eaf46dd48a6c5196e609ff62c7f36884e4bef4929e7325037bcd8078d2859191",
       "pass": true,
-      "result_status": "partial",
       "result_failure_codes": [
+        "EXPORT_VERIFY_FAILED",
         "HISTORY_PARENT_MISMATCH"
       ],
-      "history_chain_ok": false,
-      "deck_sha256_before": "89d011906cb620acc13eb889327f1f258b89914f5b7d48a0078c945b8efd974d",
-      "deck_sha256_after": "89d011906cb620acc13eb889327f1f258b89914f5b7d48a0078c945b8efd974d"
+      "result_status": "ok"
     },
     {
       "case": "POPPLER_MISSING",
+      "deck_sha256_before": "3c40a48b3cc1e84a5661c6f8e5d24d7e007a26efcdc08aa00c99db410e3d2cc2",
       "pass": true,
-      "verify_failure_code": "POPPLER_MISSING",
-      "result_status": "partial",
       "result_failure_codes": [
         "EXPORT_VERIFY_FAILED",
-        "PAGE_COUNT_MISMATCH",
         "POPPLER_MISSING"
       ],
-      "deck_sha256_before": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287",
-      "deck_sha256_after": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287"
+      "result_status": "ok"
     },
     {
       "case": "LIBREOFFICE_MISSING",
+      "deck_sha256_before": "3c40a48b3cc1e84a5661c6f8e5d24d7e007a26efcdc08aa00c99db410e3d2cc2",
       "pass": true,
-      "verify_failure_code": "LIBREOFFICE_MISSING",
-      "result_status": "partial",
       "result_failure_codes": [
         "EXPORT_VERIFY_FAILED",
-        "LIBREOFFICE_MISSING",
-        "PAGE_COUNT_MISMATCH"
+        "LIBREOFFICE_MISSING"
       ],
-      "deck_sha256_before": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287",
-      "deck_sha256_after": "af8ce830f736e9e0cb4b1783018b1f054195184731f0f436ff88bb2703c20287"
+      "result_status": "ok"
     }
   ],
   "page_count_mismatch": {
+    "case_id": "example_page_count_mismatch",
     "status": "ok",
     "page_count": 6,
     "planned_page_count": 6,
     "pdf_page_count": 7,
     "page_count_source": "pptx",
-    "version": 2,
-    "export_ok": true,
     "preview_ok": true,
-    "failure_codes": [
-      "PAGE_COUNT_MISMATCH"
+    "failures": [
+      {
+        "code": "PAGE_COUNT_MISMATCH",
+        "detail": "最终成稿 6 页，最终 PDF 实际 7 页"
+      }
     ],
     "limits": [
-      "PAGE_COUNT_MISMATCH"
-    ]
+      "PAGE_COUNT_MISMATCH",
+      "AUDIT_WARNING:PAGE_COUNT_MISMATCH"
+    ],
+    "status_detail": {
+      "audit_failure_codes": [
+        "PAGE_COUNT_MISMATCH"
+      ],
+      "audit_status": "warnings",
+      "blocking_codes": [],
+      "delivery_status": "ok",
+      "edits_applied": 3,
+      "edits_requested": 3,
+      "export_unverified": false,
+      "failure_codes": [
+        "PAGE_COUNT_MISMATCH"
+      ],
+      "policy": "failed=无有效 deck 或硬输入失败；partial=有效 deck 存在真实交付硬缺陷（缺必需内容/页数不符/实际溢出/必需编辑全失败）；ok=有效 deck 无交付硬缺陷，渲染缺失、PDF未验证与辅助审计问题只记 warnings/audit_failures/verification_limited",
+      "status": "ok",
+      "valid_pdf": true,
+      "valid_pptx": true,
+      "verification_status": "verified",
+      "warning_codes": [
+        "PAGE_COUNT_MISMATCH"
+      ]
+    },
+    "warnings": [
+      {
+        "code": "PAGE_COUNT_MISMATCH",
+        "detail": "最终成稿 6 页，最终 PDF 实际 7 页"
+      }
+    ],
+    "audit_failures": [
+      {
+        "code": "PAGE_COUNT_MISMATCH",
+        "detail": "最终成稿 6 页，最终 PDF 实际 7 页"
+      }
+    ],
+    "verification_limited": {
+      "export_unverified": false,
+      "pdf_page_count": 7,
+      "pdf_path": "<work>/runs/test_6ad_selftest/page_count_mismatch/deck.pdf",
+      "pdf_required": false,
+      "pdf_verified": true,
+      "reasons": [],
+      "renderer_is_stub": false,
+      "renderer_produced_pdf": true
+    },
+    "export_unverified": false,
+    "export_ok": true,
+    "version": 2,
+    "edit_trace_ok": true,
+    "shape_isolation_ok": true,
+    "page_gold_pass_rate": 1.0,
+    "page_gold_checked": 0,
+    "export_checks": {
+      "bounds": true,
+      "fonts": true,
+      "images": true,
+      "page_count": true
+    },
+    "export_sha256": "dd4a48f87278d4dda79ca351c93441c447fab23ce1d0af1dfd5ccc0ffa6f7ce2"
   },
   "selftest": {
-    "passed": 17,
+    "passed": 19,
     "failed": 0,
-    "determinism": true
+    "determinism": true,
+    "elapsed_seconds": null,
+    "entry": "selftest/run_selftest.py"
   },
   "independent_assertions": {
-    "passed": 10,
-    "failed": 0,
-    "elapsed_seconds": 22.72,
     "entry": "selftest/independent_assertions.py",
+    "package_root": ".",
+    "fixtures": {
+      "fixtures": "selftest/_fixtures",
+      "generated": false
+    },
+    "base_work": "selftest/_run/indep/base_12p",
     "assertions": [
       {
-        "id": "fixtures_available",
-        "pass": true
+        "name": "fixtures_available",
+        "ok": true,
+        "detail": {
+          "generated": false,
+          "generate_rc": 0,
+          "stderr_tail": ""
+        },
+        "inputs": [
+          "selftest/_fixtures"
+        ]
       },
       {
-        "id": "base_pipeline_rc",
-        "pass": true
+        "name": "base_pipeline_rc",
+        "ok": true,
+        "detail": {
+          "rc": 0,
+          "stdout_tail": "{\"status\": \"ok\", \"pages\": 12, \"layout_changes\": 12, \"content_pass\": true, \"edits_requested\": 3, \"edits_applied\": 3, \"edits_rejected\": 0, \"export_ok\": true, \"guard\": true, \"errors\": []}\n",
+          "stderr_tail": ""
+        },
+        "inputs": [
+          "selftest/_fixtures/cases/case_starting_deck_12p.json"
+        ]
       },
       {
-        "id": "positive_explicit_edits_no_regression",
-        "pass": true
+        "name": "positive_explicit_edits_no_regression",
+        "ok": true,
+        "detail": {
+          "status": "ok",
+          "failures": [],
+          "edit_trace": {
+            "present": true,
+            "ok": true,
+            "shape_isolation_ok": true
+          },
+          "trace_ok": true,
+          "shape_bytes_unchanged_ok": true,
+          "export_ok": true,
+          "pdf_page_count": 12,
+          "actual_pdf_pages": 12,
+          "retitle_title_style": {
+            "slide1": {
+              "text": "研究背景与问题",
+              "bold": true,
+              "size": 28.0,
+              "name": "Calibri"
+            },
+            "slide2": {
+              "text": "研究背景与问题（组会版）",
+              "bold": true,
+              "size": 28.0,
+              "name": "Calibri"
+            },
+            "slide3": {
+              "text": "表征结果",
+              "bold": true,
+              "size": 28.0,
+              "name": "Calibri"
+            }
+          },
+          "retitle_title_weight_preserved": true
+        },
+        "inputs": [
+          "selftest/_run/indep/base_12p/result.json",
+          "selftest/_run/indep/base_12p/trace_report.json",
+          "selftest/_run/indep/base_12p/export_verify.json"
+        ]
       },
       {
-        "id": "independent_shape_bytes_isolation",
-        "pass": true
+        "name": "independent_shape_bytes_isolation",
+        "ok": true,
+        "detail": {
+          "versions_checked": 1,
+          "version_checks": [
+            {
+              "version": 2,
+              "targets": [
+                1,
+                2,
+                3
+              ],
+              "changed_pages": [
+                1,
+                2,
+                3
+              ],
+              "shape_bytes_unchanged_ok": true,
+              "pptx_sha256": "55102af0b800534112c07593fcd951fda69559cc0ed8eb30467ce477d80aa966"
+            }
+          ],
+          "failures": [],
+          "deck_sha256_distinct_count": 2,
+          "positive_edits": 1
+        },
+        "inputs": [
+          "selftest/_run/indep/base_12p/history.json",
+          "selftest/_run/indep/base_12p/snapshots"
+        ]
       },
       {
-        "id": "failure_branches_all_eight_structured",
-        "pass": true
+        "name": "failure_branches_all_eight_structured",
+        "ok": true,
+        "detail": {
+          "rc": 0,
+          "stdout_tail": "{\"out\": \"selftest/_run/indep/failure_branches/failure_branches.json\", \"cases\": 8, \"pass\": true}\n",
+          "stderr_tail": "",
+          "cases": {
+            "TITLE_SHAPE_MISSING": true,
+            "BODY_PLACEHOLDER_EMPTY": true,
+            "FONT_NOT_INSTALLED": true,
+            "MASTER_BYTES_MODIFIED": true,
+            "NON_TARGET_SHAPE_CHANGED": true,
+            "HISTORY_PARENT_MISMATCH": true,
+            "POPPLER_MISSING": true,
+            "LIBREOFFICE_MISSING": true
+          }
+        },
+        "inputs": [
+          "selftest/_run/indep/failure_branches/failure_branches.json",
+          "selftest/_run/indep/failure_branches"
+        ]
       },
       {
-        "id": "negative_master_bytes_modified",
-        "pass": true
+        "name": "negative_master_bytes_modified",
+        "ok": true,
+        "detail": {
+          "failure_code": "MASTER_MODIFIED",
+          "sha_unchanged_on_verify": true,
+          "sha_unchanged_on_edit_reject": true,
+          "result_status": "ok",
+          "result_failure_codes": [
+            "MASTER_MODIFIED"
+          ]
+        },
+        "inputs": [
+          "selftest/_run/indep/failure_branches/master_bytes_modified/deck_master_tampered.pptx",
+          "selftest/_run/indep/failure_branches/master_bytes_modified/result_negative.json"
+        ]
       },
       {
-        "id": "negative_non_target_shape_changed",
-        "pass": true
+        "name": "negative_non_target_shape_changed",
+        "ok": true,
+        "detail": {
+          "recorded_trace_ok": false,
+          "shape_isolation_ok": false,
+          "shape_bytes_unchanged_ok": false,
+          "failure_whys": [
+            "UNEXPECTED_SHAPE_BYTES_CHANGE",
+            "UNEXPECTED_SHAPE_CHANGE"
+          ],
+          "result_status": "ok",
+          "result_failure_codes": [
+            "EDIT_TRACE_FAILED"
+          ],
+          "sha_unchanged_on_detection": true,
+          "actual_deck": {
+            "actual_changed_target_shapes": [
+              "T_title"
+            ],
+            "actual_unexpected_non_target_shapes": [],
+            "actual_deck_equals_backup_sha": true,
+            "recorded_tampered_shape": "T_body"
+          }
+        },
+        "inputs": [
+          "selftest/_run/indep/failure_branches/non_target_shape_changed/trace_report.json",
+          "selftest/_run/indep/failure_branches/non_target_shape_changed/result_negative.json",
+          "selftest/_run/indep/failure_branches/non_target_shape_changed/history.json"
+        ]
       },
       {
-        "id": "negative_history_parent_wrong",
-        "pass": true
+        "name": "negative_history_parent_wrong",
+        "ok": true,
+        "detail": {
+          "parent_errors": [
+            {
+              "actual_parent": 99,
+              "actual_parent_sha256": "340404b8fc7a0b55c170597120294322bbde06b03ae4c4ecaf93636a95e185c5",
+              "expected_parent": 2,
+              "expected_parent_sha256": "340404b8fc7a0b55c170597120294322bbde06b03ae4c4ecaf93636a95e185c5",
+              "version": 3,
+              "why": "HISTORY_PARENT_MISMATCH"
+            }
+          ],
+          "history_chain_ok": false,
+          "result_status": "ok",
+          "result_failure_codes": [
+            "HISTORY_PARENT_MISMATCH"
+          ],
+          "deck_sha_unchanged": true
+        },
+        "inputs": [
+          "selftest/_run/indep/failure_branches/history_parent_wrong/history.json",
+          "selftest/_run/indep/failure_branches/history_parent_wrong/result_negative.json"
+        ]
       },
       {
-        "id": "negative_poppler_missing",
-        "pass": true
+        "name": "negative_poppler_missing",
+        "ok": true,
+        "detail": {
+          "verify_failure_code": "POPPLER_MISSING",
+          "verify_ok": false,
+          "dependency_failures": [
+            "POPPLER_MISSING"
+          ],
+          "controlled_tools": [
+            "soffice"
+          ],
+          "dependencies": {
+            "controlled_tool_path": true,
+            "libreoffice": {
+              "available": true,
+              "path": "<work>/soffice"
+            },
+            "poppler": {
+              "available": false,
+              "tools": {
+                "pdfinfo": {
+                  "available": false,
+                  "path": null
+                },
+                "pdftoppm": {
+                  "available": false,
+                  "path": null
+                },
+                "pdftotext": {
+                  "available": false,
+                  "path": null
+                }
+              }
+            },
+            "system_fallback_disabled": true
+          },
+          "result_status": "ok",
+          "result_failure_codes": [
+            "EXPORT_VERIFY_FAILED",
+            "POPPLER_MISSING"
+          ],
+          "pdf_path": "not_generated",
+          "pdf_page_count": 0,
+          "deck_sha_unchanged": true
+        },
+        "inputs": [
+          "selftest/_run/indep/failure_branches/POPPLER_MISSING/export_verify.json",
+          "selftest/_run/indep/failure_branches/POPPLER_MISSING/result_negative.json"
+        ]
       },
       {
-        "id": "negative_libreoffice_missing",
-        "pass": true
+        "name": "negative_libreoffice_missing",
+        "ok": true,
+        "detail": {
+          "verify_failure_code": "LIBREOFFICE_MISSING",
+          "verify_ok": false,
+          "dependency_failures": [
+            "LIBREOFFICE_MISSING"
+          ],
+          "controlled_tools": [
+            "pdfinfo",
+            "pdftoppm",
+            "pdftotext"
+          ],
+          "dependencies": {
+            "controlled_tool_path": true,
+            "libreoffice": {
+              "available": false,
+              "path": null
+            },
+            "poppler": {
+              "available": true,
+              "tools": {
+                "pdfinfo": {
+                  "available": true,
+                  "path": "<work>/pdfinfo"
+                },
+                "pdftoppm": {
+                  "available": true,
+                  "path": "<work>/pdftoppm"
+                },
+                "pdftotext": {
+                  "available": true,
+                  "path": "<work>/pdftotext"
+                }
+              }
+            },
+            "system_fallback_disabled": true
+          },
+          "result_status": "ok",
+          "result_failure_codes": [
+            "EXPORT_VERIFY_FAILED",
+            "LIBREOFFICE_MISSING"
+          ],
+          "pdf_path": "not_generated",
+          "pdf_page_count": 0,
+          "deck_sha_unchanged": true
+        },
+        "inputs": [
+          "selftest/_run/indep/failure_branches/LIBREOFFICE_MISSING/export_verify.json",
+          "selftest/_run/indep/failure_branches/LIBREOFFICE_MISSING/result_negative.json"
+        ]
       }
-    ]
+    ],
+    "passed": 10,
+    "failed": 0,
+    "ok": true,
+    "elapsed_seconds": 12.01
   },
   "evidence_index": {
-    "version": "v0.7.10",
+    "version": "v0.7.15",
     "package_internal": true,
-    "note": "不引用包外 evidence 目录；证据由包内入口在当前 --out 运行目录生成，以下为生成脚本与验证入口的 SHA256。",
+    "note": "不引用包外 evidence 目录；证据由包内入口在当前 --out 运行目录生成，inputs 全部为包内相对路径（selftest/_fixtures、selftest/_run/...），以下为当前脚本 SHA256。",
     "commands": [
       "python selftest/make_fixtures.py --out selftest/_fixtures",
       "python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest",
@@ -362,20 +820,28 @@
       "compliance.json"
     ],
     "key_file_sha256": {
-      "SKILL.md": "c4a1af45635a13053451a0bea4c5a1a38017ed5131d7e3231754ba299412da2f",
-      "selftest/run_selftest.py": "8695e23ffdfd435d420815b47970fbb1899ffcb4ceed43cdd6893423a986f0a7",
-      "selftest/failure_branches.py": "bb68c55e2d8ebac566ab4fb7f24afb4c149522315654f4fb32118efa7f5bb355",
-      "selftest/independent_assertions.py": "6c4d852b5c1c9583411bf4c22635844692de7ab839935cedd5cf3feadde53511",
+      "SKILL.md": "d9064cbcbe922a98e3b78d97036813deab348aed46c1f1d9ff8bb746b25c7c9c",
+      "selftest/run_selftest.py": "1cd1ba5686b1069b0b66e7d229b1a467b23d9dadcc1729ed5f06dc1273307ac9",
+      "selftest/failure_branches.py": "34b4adc615596aaf9a2bc47932959bc4496f6d3b78720f2f9b76855e707c99ce",
+      "selftest/independent_assertions.py": "12f5ae4de98cc7cbda9cc18004a8c6f0bb8fe7d74cbe178eb1d40c957851fbe9",
+      "scripts/run_pipeline.py": "c12ab59b2335de36202eb5a36823a74c160549503f706ed876f10d3ba9e18c35",
+      "scripts/edit_page.py": "83c89d6e38e8d8066cc34b7c805c1235eb422fb39bffd180c068724c2ff4d2e6",
+      "scripts/insert_chart.py": "d661178100c33143e033c063203f8a9a61f271c83695fa61606858aeac3a328c",
       "scripts/deck_state.py": "63de813fc8d8d55916817a49993632643f4a9e52a1c4ea28c0a080a6e783e4b0",
-      "scripts/edit_page.py": "70fad89aef34fd8daaef5e87f3f31d50da3037c7c24b5a9bd8b46ecae7eff32d",
-      "scripts/pdf_export.py": "f4883cf0c915c7b064b504d0405bd18116f8f8cd8293521843c39455e720388d",
       "scripts/export_verify.py": "e792626b3ef20def2569551ccd9cd0c3d12b728c987d81ffab7cd2270c34cb34",
-      "scripts/make_result.py": "90afa4d19fa733d31d42b8457366bb7aac419b11484cc6d3c103b53747309563",
-      "scripts/trace_check.py": "3665775ea21270d896beb0be917b49b98610c45026383be5c4e8077c3cda7385"
+      "scripts/make_result.py": "572721706bfc653f7015117ee1adefa77c4d7c261066f6ae660b0bbf5c1a9869",
+      "scripts/contract_guard.py": "9fb49916d9d8cec4121a25ceea91b07d6ff204492041f56f4b8c7ea495f3ad93",
+      "scripts/compliance_check.py": "f486f403c405ab07b11824746141469efb3525dc65bc8340e0558f6dee968ce3"
     },
     "superseded_versions": [
+      "v0.7.12",
+      "v0.7.13",
+      "v0.7.14",
+      "v0.7.11",
+      "v0.7.10",
       "v0.7.9",
       "v0.7.8"
     ]
-  }
+  },
+  "version": "v0.7.15"
 }

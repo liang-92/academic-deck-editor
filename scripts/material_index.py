@@ -3,7 +3,7 @@
 用法：
     python scripts/paper_index.py --case case.json --work work
 参数：
-    --case   平台输入 case.json（含 paper 路径与 output_contract）
+    --case   输入 case.json（含 paper 路径与 output_contract）
     --work   工作目录，索引写 work/paper_index.json，图件写 work/assets/
     --dpi    图件裁剪渲染分辨率，默认 200
 返回：
@@ -27,12 +27,13 @@ import common
 from common import find_numbers, norm_space, normalize_number, sha256_file, split_sentences, write_json
 
 try:
-    import pymupdf
-except ImportError:  # 平台环境可能只提供 pdf-text-tool
+    import pymupdf as _native_pymupdf
+except ImportError:
     try:
-        import fitz as pymupdf
+        import fitz as _native_pymupdf
     except ImportError:
-        pymupdf = None
+        _native_pymupdf = None
+pymupdf = _native_pymupdf
 
 SECTION_WORDS = (
     "摘要|abstract|关键词|keywords|引言|前言|绪论|introduction|背景|background|"
@@ -205,12 +206,50 @@ def crop_asset(page, rect, assets_dir, name, dpi):
     rect = pymupdf.Rect(rect) & page.rect
     if rect.is_empty or rect.height < 8 or rect.width < 8:
         return None
-    if nonwhite_ratio(page, rect) < 0.004:
+    doc = getattr(page, "doc", None)
+    if doc is not None and getattr(doc, "renderer_available", True) is False:
         return None
-    pix = page.get_pixmap(clip=rect, dpi=dpi)
+    try:
+        if nonwhite_ratio(page, rect) < 0.004:
+            return None
+        pix = page.get_pixmap(clip=rect, dpi=dpi)
+    except Exception:
+        return None
     path = assets_dir / name
     pix.save(str(path))
     return path
+
+
+def embedded_image_asset(doc, page, rect, assets_dir, name):
+    try:
+        target = pymupdf.Rect(rect)
+        best = None
+        for img in page.get_images(full=True):
+            xref = img[0]
+            try:
+                data = doc.extract_image(xref)
+                rects = page.get_image_rects(xref)
+            except Exception:
+                continue
+            if not data or not data.get("image"):
+                continue
+            for ir in rects:
+                rr = pymupdf.Rect(ir)
+                inter = rr & target
+                if inter.is_empty or inter.get_area() < 400:
+                    continue
+                area = inter.get_area()
+                if best is None or area > best[0]:
+                    best = (area, data)
+        if best is not None:
+            data = best[1]
+            ext = (data.get("ext") or "png").lower()
+            path = assets_dir / (name.rsplit(".", 1)[0] + "." + ext)
+            path.write_bytes(data["image"])
+            return path
+    except Exception:
+        return None
+    return None
 
 
 
@@ -445,23 +484,24 @@ def collect_page(page, base):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--case", required=True)
-    ap.add_argument("--work", default="work")
+    ap.add_argument("--case", default=None)
+    ap.add_argument("--work", default=None)
     ap.add_argument("--dpi", type=int, default=200)
     args = ap.parse_args()
 
-    case = common.load_case(args.case)
-    case_dir = Path(args.case).resolve().parent
-    paper_path = common.resolve(case_dir, case.get("paper") or case.get("material") or case.get("material_pdf"))
-    work = Path(args.work).resolve()
-    work.mkdir(parents=True, exist_ok=True)
+    case_path = common.discover_case_path(args.case)
+    work = Path(args.work).resolve() if args.work else Path("/app/work")
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        work = Path.cwd() / "work"
+        work.mkdir(parents=True, exist_ok=True)
     assets = work / "assets"
     assets.mkdir(parents=True, exist_ok=True)
-
     index = {
         "paper": {
-            "path": str(paper_path),
-            "sha256": sha256_file(paper_path) if paper_path.exists() else None,
+            "path": "",
+            "sha256": None,
             "pages": 0,
             "encrypted": False,
             "title_guess": "",
@@ -476,16 +516,41 @@ def main():
         "failures": [],
         "limits": [],
     }
-
-    if pymupdf is None:
-        index["failures"].append({"code": "PDF_LIB_MISSING", "detail": "pymupdf/pdf-text-tool 均不可用"})
+    if case_path is None:
+        index["failures"].append({"code": "CASE_NOT_FOUND", "detail": "未提供 --case，且 /input/case.json 与 /input/input/case.json 均不存在"})
         write_json(work / "paper_index.json", index)
-        print('{"ok": false, "reason": "PDF_LIB_MISSING"}')
+        print('{"ok": false, "reason": "CASE_NOT_FOUND"}')
         return 2
-
-    doc = pymupdf.open(str(paper_path))
+    args.case = str(case_path)
+    case = common.load_case(args.case)
+    case_dir = Path(args.case).resolve().parent
+    try:
+        paper_path = common.resolve_paper_input(case, case_dir)
+    except common.InputResolutionError as exc:
+        index["failures"].append({"code": exc.code, "detail": exc.detail, "candidates": exc.candidates})
+        write_json(work / "paper_index.json", index)
+        print(json.dumps({"ok": False, "reason": exc.code, "candidates": exc.candidates}, ensure_ascii=False))
+        return 2
+    index["paper"]["path"] = str(paper_path)
+    index["paper"]["sha256"] = sha256_file(paper_path) if paper_path.exists() else None
+    try:
+        doc = common.PdfCompat.open(str(paper_path), case_dir=case_dir)
+    except common.PdfBackendError as exc:
+        code = exc.code if exc.code in ("PDF_LIB_MISSING", "INDEX_FAILED") else "INDEX_FAILED"
+        index["failures"].append({"code": code, "detail": exc.detail})
+        write_json(work / "paper_index.json", index)
+        print(json.dumps({"ok": False, "reason": code, "detail": exc.detail}, ensure_ascii=False))
+        return 2
+    except Exception as exc:
+        index["failures"].append({"code": "INDEX_FAILED", "detail": "PDF 打开失败：%s" % exc})
+        write_json(work / "paper_index.json", index)
+        print('{"ok": false, "reason": "INDEX_FAILED"}')
+        return 2
+    if getattr(doc, "_r8_backend", None) != "pymupdf":
+        globals()["pymupdf"] = common.PdfCompat
+    index["paper"]["backend"] = getattr(doc, "backend_detail", {"backend": "pymupdf"})
     index["paper"]["pages"] = doc.page_count
-    if doc.needs_pass:
+    if getattr(doc, "needs_pass", False):
         index["paper"]["encrypted"] = True
         password = case.get("paper_password") or ""
         if not password or not doc.authenticate(password):
@@ -495,6 +560,9 @@ def main():
             write_json(work / "paper_index.json", index)
             print('{"ok": false, "reason": "PDF_ENCRYPTED", "pages": %d}' % doc.page_count)
             return 2
+    if not getattr(doc, "renderer_available", True):
+        if "NO_PAGE_RENDERER:pdf_images_only" not in index["limits"]:
+            index["limits"].append("NO_PAGE_RENDERER:pdf_images_only")
 
     all_lines = []
     per_page = {}
@@ -544,6 +612,7 @@ def main():
     counters = {"fig": 0, "tab": 0, "eq": 0}
     for pno in range(1, doc.page_count + 1):
         page = doc[pno - 1]
+        page_renderer_ok = getattr(getattr(page, "doc", None), "renderer_available", True)
         lines, figs, tabs, eqs, consumed = collect_page(page, base)
         if pno == 1:
             consumed = set(consumed) | front_idx
@@ -583,6 +652,7 @@ def main():
             if prev:
                 region_top = max(top_limit, max(l["bbox"][3] for l in prev) + 4)
             rect = (page.rect.x0 + 30, region_top, page.rect.x1 - 30, line["bbox"][1] - 3)
+            page_renderer_ok = getattr(getattr(page, "doc", None), "renderer_available", True)
             asset = crop_asset(page, rect, assets, "%s_p%d.png" % (aid.replace(":", "_"), pno), args.dpi)
             drawings = page.get_drawings()
             drawing_hits = 0
@@ -596,9 +666,16 @@ def main():
                 for ir in page.get_image_rects(img[0]):
                     if pymupdf.Rect(ir).intersects(r):
                         image_hits += 1
+            asset_status = "ok"
             if asset is None:
-                kind, extract, note = "missing", "none", "裁剪区域近乎空白，判为图缺失"
-                index["failures"].append({"code": "FIG_EXTRACT_FAILED", "detail": "%s 第%d页" % (aid, pno)})
+                if not page_renderer_ok:
+                    kind, extract, note = "unavailable", "none", "文本后端可用但页面渲染/图像裁剪工具不可用；保留题注与来源页锚点，不生成假图"
+                    asset_status = "unavailable_no_renderer"
+                    if "FIGURES_UNAVAILABLE_NO_RENDERER" not in index["limits"]:
+                        index["limits"].append("FIGURES_UNAVAILABLE_NO_RENDERER")
+                else:
+                    kind, extract, note = "missing", "none", "裁剪区域近乎空白，判为图缺失"
+                    index["failures"].append({"code": "FIG_EXTRACT_FAILED", "detail": "%s 第%d页" % (aid, pno)})
             else:
                 kind = "raster" if image_hits and not drawing_hits else ("vector" if drawing_hits else "mixed")
                 extract, note = "page_clip", "按图注上方区域裁剪渲染，未重绘"
@@ -611,6 +688,7 @@ def main():
                     "bbox": [round(v, 1) for v in line["bbox"]],
                     "asset": common.rel_posix(asset, work) if asset else None,
                     "asset_sha256": sha256_file(asset) if asset else None,
+                    "asset_status": asset_status,
                     "kind": kind,
                     "extract": extract,
                     "note": note,
@@ -660,30 +738,79 @@ def main():
                     if hit >= max(2, len(head) - 1) and hit >= len(head) * 0.6:
                         if "CROSS_PAGE_TABLE" not in reasons:
                             reasons.append("CROSS_PAGE_TABLE")
+            table_mode = "native_text"
+            asset = None
+            crop_bbox = None
+            crop_scope = None
+            crop_page_no = pno
+            columns, rows, kept_grid = grid["columns"], grid["rows"], grid["grid_rows"]
             if reasons:
-                kind = "table_unsupported"
+                table_mode = "text_unavailable"
                 columns, rows, kept_grid = [], [], []
-                index["failures"].append({
-                    "code": "TABLE_UNSUPPORTED",
-                    "detail": "%s 第%d页：%s" % (aid, pno, ",".join(reasons)),
-                })
-                index["limits"].append("TABLE_UNSUPPORTED:%s:%s" % (aid, ",".join(reasons)))
-            else:
-                columns, rows, kept_grid = grid["columns"], grid["rows"], grid["grid_rows"]
+                crop_page = page
+                if "CROSS_PAGE_TABLE" in reasons and pno < doc.page_count:
+                    crop_page = doc[pno]
+                    crop_page_no = pno + 1
+                    crop_rect = pymupdf.Rect(crop_page.rect.x0 + 24, crop_page.rect.y0 + 24, crop_page.rect.x1 - 24, crop_page.rect.y1 * 0.58)
+                    crop_scope = "next_page_top_region"
+                elif grid_box is not None:
+                    crop_rect = pymupdf.Rect(page.rect.x0 + 24, max(page.rect.y0 + 24, grid_box.y0 - 8), page.rect.x1 - 24, min(page.rect.y1 - 24, grid_box.y1 + 8))
+                    crop_scope = "full_page_multi_column" if index["paper"].get("layout") == "two_column" else "table_band"
+                    if crop_scope == "full_page_multi_column":
+                        crop_rect = pymupdf.Rect(page.rect.x0 + 12, page.rect.y0 + 12, page.rect.x1 - 12, page.rect.y1 - 12)
+                elif "IMAGE_ONLY_TABLE" in reasons:
+                    crop_rect = pymupdf.Rect(page.rect.x0 + 24, line["bbox"][3] + 2, page.rect.x1 - 24, min(page.rect.y1 - 24, line["bbox"][3] + 360))
+                    crop_scope = "table_region"
+                else:
+                    crop_rect = pymupdf.Rect(page.rect.x0 + 12, page.rect.y0 + 12, page.rect.x1 - 12, page.rect.y1 - 12)
+                    crop_scope = "full_page"
+                crop_rect = pymupdf.Rect(crop_rect) & crop_page.rect
+                crop_bbox = [round(crop_rect.x0, 1), round(crop_rect.y0, 1), round(crop_rect.x1, 1), round(crop_rect.y1, 1)]
+                base_name = "table_%s.png" % str(item["number"]).replace(".", "-")
+                if (assets / base_name).exists():
+                    base_name = "table_%s_p%d.png" % (str(item["number"]).replace(".", "-"), crop_page_no)
+                if getattr(getattr(crop_page, "doc", None), "renderer_available", True):
+                    asset = crop_asset(crop_page, crop_rect, assets, base_name, args.dpi)
+                if asset is None:
+                    asset = embedded_image_asset(doc, crop_page, crop_rect, assets, base_name)
+                if asset is not None:
+                    table_mode = "image_crop"
+                    if "TABLE_CROP_AS_IMAGE" not in index["limits"]:
+                        index["limits"].append("TABLE_CROP_AS_IMAGE")
+                else:
+                    table_mode = "text_unavailable"
+                    tag = "TABLE_TEXT_UNAVAILABLE:%s" % aid
+                    if tag not in index["limits"]:
+                        index["limits"].append(tag)
+                    if common.contract_requires_native_table(case):
+                        index["failures"].append({
+                            "code": "NATIVE_TABLE_REQUIRED_UNMET",
+                            "detail": "契约要求原生表格，但 %s 结构无法可靠还原且图像不可用：%s" % (aid, ",".join(reasons)),
+                            "table_id": aid,
+                        })
+                bbox = crop_bbox or bbox
             index["tables"].append(
                 {
                     "id": aid,
                     "number": item["number"],
                     "caption": item["caption"],
                     "page": pno,
+                    "source_page": crop_page_no,
                     "bbox": bbox,
+                    "caption_bbox": [round(v, 1) for v in line["bbox"]],
                     "grid_bbox": grid["grid_bbox"],
+                    "table_mode": table_mode,
+                    "asset": common.rel_posix(asset, work) if asset else None,
+                    "asset_sha256": sha256_file(asset) if asset else None,
+                    "asset_status": "ok" if asset else ("unavailable_no_renderer" if not page_renderer_ok else "unavailable_no_image"),
+                    "crop_bbox": crop_bbox,
+                    "crop_scope": crop_scope,
                     "columns": columns,
                     "rows": rows,
                     "grid_rows": kept_grid,
                     "text": region_text[:1200],
                     "context": context,
-                    "kind": kind,
+                    "kind": "table" if reasons else kind,
                     "unsupported_reasons": reasons,
                     "raw_row_counts": grid.get("raw_row_counts") or [],
                 }

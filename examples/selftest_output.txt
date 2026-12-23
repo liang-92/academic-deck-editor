@@ -1,22 +1,24 @@
-# B v0.7.10 实测输出（包内可复跑，不使用包外 evidence）
+# 6ad v0.7.15 本地实测输出（包内可复跑，不使用包外 evidence）
 
 ## 1. 生成纯代码夹具
 
 ```text
 $ python selftest/make_fixtures.py --out <fixtures_dir>
-{"out": "<fixtures_dir>", "cases": ["case_exp_12p.json", "case_exp_8p.json", "case_review_10p.json", "case_theory_14p.json", "edge_no_body_placeholder.json", "edge_missing_font.json", "edge_page_limit_4.json", "edge_encrypted_pdf.json", "case_starting_deck_8p.json", "case_starting_deck_12p.json", "case_starting_deck_1p.json"]}
+cases: case_exp_12p.json, case_exp_8p.json, case_review_10p.json, case_theory_14p.json,
+       edge_no_body_placeholder.json, edge_missing_font.json, edge_page_limit_4.json,
+       edge_encrypted_pdf.json, case_starting_deck_8p.json, case_starting_deck_12p.json,
+       case_starting_deck_1p.json
 ```
 
 ## 2. 完整自测
 
 ```text
 $ python selftest/run_selftest.py --fixtures <fixtures_dir> --out <selftest_out>
-{"passed": 17, "failed": 0, "determinism": true}
-# 命令：python selftest/run_selftest.py --fixtures selftest/_fixtures --out selftest/_run/selftest
+{"passed": 19, "failed": 0, "determinism": true}
 # 退出码：0；test_report.json 记录逐项结果与 determinism=true
 ```
 
-覆盖：五类场景主用例、页数上限、加密材料、1p 空 edits 导入与越界编辑不降级、12p 显式/默认 `apply_edits`、空 edits 只导入、真实回退（快照匹配/版本链）、页数偏差（6/6/7 → `status=ok` + `PAGE_COUNT_MISMATCH`，source=pptx）、隔离与 trace 形状级检查（retitle 保留原 run 字重/字体）、NL 指令、图表四件套（无单位拒 `UNIT_MISSING`、显式 `%` 插入成功且四项检查全真）、页级金标准正反例、手工编辑基线对照。
+覆盖（v0.7.15 新增证据包内一致自检；保留 v0.7.14 starting_deck-only、缺页受众与 trace 允许集合）：五类场景主用例、页数上限、加密材料、1p 空 edits 导入与越界编辑不降级、12p 显式/默认 `apply_edits`、空 edits 只导入、真实回退（快照匹配/版本链）、页数偏差（6/6/7 → `status=ok` + `PAGE_COUNT_MISMATCH`，source=pptx）、隔离与 trace 形状级检查、NL 指令、图表四件套（默认自动动作 3/3 生效并从图注推断 `%`；显式无单位拒 `UNIT_MISSING`、显式 `%` 插入成功且四项检查全真）、页级金标准正反例、手工编辑基线对照、状态语义回归（无渲染器/桩渲染/辅助 trace 失败仍保持有效 deck 的 `status=ok`，真实内容缺失/必需编辑全失败/真实溢出/缺页才降级），以及 v0.7.13 新增别名/默认入口、无 pymupdf 后端链、合并表 `image_crop`、任意中文标题经 translations.json 换英文保数字、字符串与英文 NL、换受众不丢数字、必需与可选编辑状态口径。
 
 ## 3. 主用例
 
@@ -25,27 +27,26 @@ $ python examples/make_demo.py --out examples/_fixtures
 $ python scripts/run_pipeline.py --case examples/case_exp.json --work <work_main>
 {"status": "ok", "pages": 12, "layout_changes": 12, "content_pass": true, "edits_requested": 3, "edits_applied": 3, "edits_rejected": 0, "export_ok": true, "guard": true, "errors": []}
 $ python scripts/contract_guard.py --case examples/case_exp.json --result <work_main>/result.json
-{"ok": true, "errors": [], "checks": ["required_fields", "enums", "page_keys", "paths", "anchors", "schema", "page_count_semantics"]}
+{"ok": true, "errors": [], "checks": ["required_fields", "required_fields_non_null", "field_types", "enums", "page_keys", "paths", "artifacts", "anchors", "schema", "page_count_semantics", "delivery_audit_verification_split"]}
 guard_rc=0
 ```
 
-result.json：`status=ok`、`version=2`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source=pptx`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`page_diffs[0].pages_changed=[1,2,3]`、`details_count=3`、`pass=true`；`edit_trace.ok=true`、`shape_isolation_ok=true`；`page_gold.pass_rate=1.0`（38 项检查）；`export.checks` 四项全 true、`pdf_sha256=3bd383e2c0af6d908143f7872a7f99b2f893e8a8c291829bb54681be4135add8`。
+result.json：`status=ok`、`version=2`、`page_count=12`、`planned_page_count=12`、`pdf_page_count=12`、`page_count_source=pptx`；`history_audit.chain_ok=true`（2 版快照/备份 digest 一致）；`page_diffs[0].pages_changed=[1,2,3]`、`details_count=3`、`pass=true`；`edit_trace.ok=true`、`shape_isolation_ok=true`；`page_gold.pass_rate=1.0`（37 项检查）；`export.checks` 四项全 true；`export.pdf_sha256` 按当次导出的 `deck.pdf` 实算写入 `result.json`。
 
 ## 4. 手工编辑基线对照
 
 ```text
 $ python scripts/baseline_compare.py --case examples/case_exp.json --work <work_main>
-{"版本快照层数": 2, "history版本历史": 2, "edit_log行数": 3, "形状级隔离通过": true, "真实回退能力": true, "页级金标准通过率": 1.0, "页级金标准检查项": 38, "导出检查通过率": 1.0, "导出检查明细": {"bounds": true, "fonts": true, "images": true, "page_count": true}, "页数": 12, "手工编辑生效数": null, "手工编辑拒绝数": null}
-{"gain_report": "<work_main>/baseline/gain_report.json"}
+{"版本快照层数": 2, "history版本历史": 2, "edit_log行数": 3, "形状级隔离通过": true, "真实回退能力": true, "页级金标准通过率": 1.0, "页级金标准检查项": 37, "导出检查通过率": 1.0, "导出检查明细": {"bounds": true, "fonts": true, "images": true, "page_count": true}, "页数": 12}
 ```
 
-基线侧：版本快照 0、history 0、edit_log 0、形状级隔离 false、真实回退 false、页级金标准检查项 17；技能侧：2/2/3/true/true/38。两边导出四查均 1.0。
+基线侧：版本快照 0、history 0、edit_log 0、形状级隔离 false、真实回退 false、页级金标准检查项 17；技能侧：2/2/3/true/true/37。两边导出四查均 1.0。增益报告保持 `arm=script_baseline`、`measured_gain=0.0`。
 
 ## 5. 失败分支
 
 ```text
-$ python selftest/failure_branches.py --work <work_main> --out <failure_out>
-{"out": "<failure_out>/failure_branches.json", "cases": 8, "pass": true}
+$ python selftest/failure_branches.py --work <selftest_12p_work> --out <failure_out>
+{"cases": 8, "pass": true}
 ```
 
 8 类分支：`TITLE_SHAPE_MISSING`、`BODY_PLACEHOLDER_EMPTY`、`FONT_NOT_INSTALLED`、`MASTER_BYTES_MODIFIED`、`NON_TARGET_SHAPE_CHANGED`、`HISTORY_PARENT_MISMATCH`、`POPPLER_MISSING`、`LIBREOFFICE_MISSING`；每条记录期望结构化失败码、拒绝前后目标 deck SHA256 与非目标 shape 字节校验结果。
@@ -53,7 +54,15 @@ $ python selftest/failure_branches.py --work <work_main> --out <failure_out>
 ## 6. 独立复核入口（不 import 生成器）
 
 ```text
-$ python selftest/independent_assertions.py --fixtures selftest/_fixtures --out selftest/_run/indep
+$ python selftest/independent_assertions.py --fixtures <fixtures_dir> --out <indep_out>
 # 退出码 0；写入 <out>/independent_assertions.json
-# 实测：passed=10, failed=0, elapsed_seconds=22.72；failure_branches/failure_branches.json 8 类全 pass
+# 实测：passed=10, failed=0；failure_branches/failure_branches.json 8 类全 pass
+```
+
+## 7. 证据包内一致自检
+
+```text
+# examples/result_evidence.json：case_id=evidence_v0.7.15、evidence_index.version=v0.7.15、package_internal=true
+# 20 条 independent_assertions inputs 全部为包内相对路径；系统用户目录前缀与外部绝对路径零命中
+# key_file_sha256 逐项与包内关键文件实际 SHA256 一致；run_selftest.py 断言 evidence_package_internal_consistent=true
 ```

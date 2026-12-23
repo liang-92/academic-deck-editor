@@ -689,7 +689,17 @@ def main():
     ap.add_argument("--finalize", action="store_true")
     args = ap.parse_args()
     case = common.load_case(Path(args.case).resolve())
-    case["_case_dir"] = str(Path(args.case).resolve().parent)
+    case_dir = Path(args.case).resolve().parent
+    case["_case_dir"] = str(case_dir)
+    try:
+        resolved_deck = common.resolve_starting_deck(case, case_dir)
+    except common.InputResolutionError as exc:
+        print(json.dumps({"status": "failed", "reason": exc.code, "detail": exc.detail, "candidates": exc.candidates}, ensure_ascii=False))
+        return 2
+    if resolved_deck is None:
+        print(json.dumps({"status": "failed", "reason": "STARTING_DECK_NOT_FOUND"}, ensure_ascii=False))
+        return 2
+    case["starting_deck"] = str(resolved_deck)
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
     if args.finalize:

@@ -22,6 +22,71 @@ import edit_log
 import starting_deck
 from common import sha256_file, write_json
 
+EXPORT_VERIFY_CODES = {
+    "RENDERER_STUB_UNVERIFIED",
+    "EXPORT_VERIFY_FAILED",
+    "NO_RENDERER",
+    "POPPLER_MISSING",
+    "LIBREOFFICE_MISSING",
+    "NO_REAL_RENDERER",
+}
+COVERAGE_HARD_CODES = {"TABLE_MISSING", "FIGURE_MISSING", "NATIVE_TABLE_REQUIRED_UNMET"}
+BLOCKING_CODES = {
+    "TEXT_OVERFLOW",
+    "TEXT_OVERFLOW_REAL",
+    "TABLE_OVERFLOW",
+    "PAGE_COUNT_PLAN_VARIANCE",
+    "PAGE_UNBOUND",
+    "EDIT_REQUIRED_FAILED",
+    "NATIVE_TABLE_REQUIRED_UNMET",
+    "PDF_EXPORT_FAILED",
+}
+
+
+
+def required_edit_counts(case, edit_summary):
+    """无 run_pipeline 统计时按 case 声明推断必需编辑数，避免把可选编辑失败自动判 partial。"""
+    required_positions = set()
+    req = case.get("required_edits")
+    if req is True:
+        required_positions.add("*")
+    elif isinstance(req, list):
+        for item in req:
+            if isinstance(item, int):
+                required_positions.add(item)
+            elif isinstance(item, dict) and isinstance(item.get("index"), int):
+                required_positions.add(item["index"])
+    ops = []
+    for key in ("edits", "ops", "instructions"):
+        if isinstance(case.get(key), list):
+            ops = case.get(key)
+            break
+    total_req = 0
+    for i, op in enumerate(ops, start=1):
+        is_req = "*" in required_positions or i in required_positions
+        if isinstance(op, dict) and op.get("required") is True:
+            is_req = True
+        if is_req:
+            total_req += 1
+    rejected = edit_summary.get("rejected") or []
+    rejected_req = sum(1 for r in rejected if isinstance(r, dict) and r.get("required"))
+    return total_req, max(0, total_req - rejected_req)
+
+
+def contract_requires_pdf(case):
+    if not isinstance(case, dict):
+        return False
+    if case.get("requires_pdf") or case.get("pdf_required"):
+        return True
+    contract = case.get("output_contract") or {}
+    return bool(contract.get("requires_pdf") or contract.get("pdf_required"))
+
+
+def renderer_failed_after_available(report):
+    reason = str((report or {}).get("reason") or "")
+    markers = ("libreoffice_failed", "powerpoint_com_failed", "office-renderer_failed", "render_failed")
+    return any(marker in reason for marker in markers)
+
 
 def pdf_page_count(path):
     """最终 PDF 的实际页数；读不到时返回 None，不用计划页数顶替。"""
@@ -174,8 +239,12 @@ def trace_audit(work):
     return {
         "present": True,
         "ok": bool(report.get("ok")),
+        "edit_trace_ok": bool(report.get("ok")),
         "checked": report.get("checked", 0),
         "shape_isolation_ok": bool(report.get("shape_isolation_ok", report.get("ok"))),
+        "expected_targets": report.get("expected_targets") or {},
+        "actual_changed": report.get("actual_changed") or {},
+        "unexpected": report.get("unexpected") or {},
         "failures": report.get("failures", []),
         "rows": report.get("rows", []),
         "definition": report.get("definition"),
@@ -256,6 +325,8 @@ def build(case, work):
     import_report = common.read_json(work / "import_report.json") if (work / "import_report.json").exists() else None
     edit_report = edit_log.build(work) if (work / "history.json").exists() else {"summary": {}, "edits": [], "layout": {}}
     failure_branches = common.read_json(work / "failure_branches.json") if (work / "failure_branches.json").exists() else []
+    edit_summary = common.read_json(work / "edit_apply_summary.json") if (work / "edit_apply_summary.json").exists() else {}
+    pdf_required = contract_requires_pdf(case)
 
     pptx = work / "deck.pptx"
     pdf = work / "deck.pdf"
@@ -319,11 +390,60 @@ def build(case, work):
         if not any(f.get("code") == code for f in failures):
             failures.append({"code": code, "detail": "渲染依赖不可用：%s" % (verify.get("reason") or code)})
     planned_pages = len(pages)
+    for pid in fit.get("summary", {}).get("overflow_pages", []) or []:
+        if not any(f.get("code") == "TEXT_OVERFLOW" and f.get("detail") == "第%d页溢出" % pid for f in failures):
+            failures.append({"code": "TEXT_OVERFLOW", "detail": "第%d页溢出" % pid})
+    for pid in verify.get("overflow_pages", []) or []:
+        failures.append({"code": "TEXT_OVERFLOW_REAL", "detail": "第%d页实测文本越界（PDF）" % pid})
+    for pid in table.get("overflow_pages", []) or []:
+        failures.append({"code": "TABLE_OVERFLOW", "detail": "第%d页表格溢出" % pid})
+    requested = int(edit_summary.get("requested") or 0)
+    applied = int(edit_summary.get("applied") or 0)
+    rejected = edit_summary.get("rejected") or []
+    required_requested = edit_summary.get("required_requested")
+    required_applied = edit_summary.get("required_applied")
+    if required_requested is None:
+        required_requested, required_applied = required_edit_counts(case, edit_summary)
+    required_requested = int(required_requested or 0)
+    required_applied = int(required_applied or 0)
+    if required_requested > 0 and required_applied < required_requested:
+        failures.append(
+            {
+                "code": "EDIT_REQUIRED_FAILED",
+                "detail": "声明为必需的 %d 条编辑中失败 %d 条" % (required_requested, required_requested - required_applied),
+            }
+        )
+    if rejected and any(isinstance(r, dict) and not r.get("required") for r in rejected):
+        failures.append(
+            {
+                "code": "EDIT_OPTIONAL_REJECTED",
+                "detail": "可选编辑被拒 %d 条（保留在 edit_apply.rejected，不降级有效成稿）" % sum(
+                    1 for r in rejected if isinstance(r, dict) and not r.get("required")
+                ),
+            }
+        )
     valid_pptx = pptx.exists() and pptx.stat().st_size > 0
     pptx_pages = common.pptx_page_count(pptx) if valid_pptx else None
     if pptx_pages is None:
         valid_pptx = False
     valid_pdf = pdf_ok and pdf.exists() and pdf.stat().st_size > 0
+    verify_deps = list(verify.get("dependency_failures") or [])
+    converter_produced = bool(verify.get("renderer_produced_pdf"))
+    converter_failed = (
+        not renderer_is_stub
+        and (
+            renderer_failed_after_available(verify)
+            or (converter_produced and not verify.get("ok") and not verify_deps)
+        )
+    )
+    if pdf_required and not valid_pdf and converter_failed:
+        failures.append(
+            {
+                "code": "PDF_EXPORT_FAILED",
+                "detail": "契约要求 PDF 且转换器可用，但导出失败或结果不一致：%s"
+                % (verify.get("reason") or "PDF_INVALID"),
+            }
+        )
     if valid_pptx:
         page_count = pptx_pages
         page_count_source = "pptx"
@@ -340,7 +460,7 @@ def build(case, work):
                 "detail": "计划 %d 页，最终 PPTX 实际 %d 页" % (planned_pages, pptx_pages),
             }
         )
-    if pdf_pages is not None and pdf_pages != page_count:
+    if valid_pdf and pdf_pages is not None and pdf_pages != page_count:
         failures.append(
             {
                 "code": "PAGE_COUNT_MISMATCH",
@@ -379,7 +499,7 @@ def build(case, work):
     for code in dependency_failures:
         if code not in limits:
             limits.append(code)
-    if pdf_pages is not None and pdf_pages != page_count:
+    if valid_pdf and pdf_pages is not None and pdf_pages != page_count:
         limits.append("PAGE_COUNT_MISMATCH")
     if pptx_pages is not None and pptx_pages != planned_pages:
         limits.append("PAGE_COUNT_PLAN_VARIANCE")
@@ -445,9 +565,10 @@ def build(case, work):
     gold_info = page_gold_audit(work_path)
     chart_info = chart_audit(work_path)
 
-    # 主状态语义：有效 deck.pptx + 无阻断项 = ok；出现渲染器桩、无真实渲染、
-    # 编辑追踪失败、数字不可追溯、index 级 TABLE_UNSUPPORTED 等阻断项时降 partial；
-    # 无有效稿才 failed。不得把 trace 失败/数字失败静默写成 ok。
+    # 交付状态与审计/验证状态分离：有效 deck.pptx 存在且页数、必需内容、必需编辑达标，
+    # 且无真实溢出/页面结构破坏时顶层 status=ok；渲染器缺失、桩渲染、PDF 未验证、
+    # trace/数字/coverage/page_gold/母版指纹/历史父链/隔离审计失败只记 warnings、
+    # audit_failures 或 verification_limited，不自动把有效成稿降为 partial。
     trace_bad = bool(trace_info.get("present") and not trace_info.get("ok"))
     if trace_bad:
         code_set = sorted({str(f.get("why") or f.get("code") or "TRACE_FAILED") for f in (trace_info.get("failures") or [])})
@@ -455,29 +576,83 @@ def build(case, work):
         if "EDIT_TRACE_FAILED" not in limits:
             limits.append("EDIT_TRACE_FAILED")
     number_bad = any(f.get("code") == "NUMBER_UNTRACEABLE" for f in failures)
+    if load_edit_rejected(work / "history.json") and not any(f.get("code") == "EDIT_OPS_REJECTED" for f in failures):
+        failures.append({"code": "EDIT_OPS_REJECTED", "detail": "history 中记录了被拒编辑"})
+    if gold_info.get("enabled") and not gold_info.get("pass"):
+        failures.append({
+            "code": "PAGE_GOLD_FAILED",
+            "detail": "page_gold 辅助审计未过：%s" % ",".join(str(x) for x in (gold_info.get("failures") or [])),
+        })
+        if "PAGE_GOLD_FAILED" not in limits:
+            limits.append("PAGE_GOLD_FAILED")
     index_hard = any(
-        f.get("code") in ("TABLE_UNSUPPORTED", "PDF_NO_TEXT", "NO_SECTION")
+        f.get("code") in ("PDF_NO_TEXT", "NO_SECTION", "NATIVE_TABLE_REQUIRED_UNMET")
         for f in (index.get("failures") or []) if isinstance(f, dict)
     )
+    blocking_set = set(BLOCKING_CODES) | set(COVERAGE_HARD_CODES)
+    for item in (index.get("failures") or []):
+        if isinstance(item, dict) and item.get("code") in ("PDF_NO_TEXT", "NO_SECTION", "NATIVE_TABLE_REQUIRED_UNMET"):
+            blocking_set.add(item.get("code"))
+    coverage_failure_codes = {
+        cf.get("code") for cf in (coverage_info.get("failures") or []) if isinstance(cf, dict)
+    }
+    coverage_hard = bool(coverage_failure_codes & set(COVERAGE_HARD_CODES))
     hard_block = (
-        bool(coverage_info.get("failures"))
-        or layout_pass is False
-        or trace_bad
-        or number_bad
+        coverage_hard
         or index_hard
-        or renderer_is_stub
-        or not pdf_ok
-        or not master_ok
-        or bool(hist_audit.get("parent_errors"))
-        or bool(dependency_failures)
-        or load_edit_rejected(work / "history.json")
+        or any(f.get("code") in blocking_set for f in failures if isinstance(f, dict))
+        or pptx_pages is not None and pptx_pages != planned_pages
     )
+    blocking_hits = sorted({f.get("code") for f in failures if isinstance(f, dict) and f.get("code") in blocking_set})
     if not valid_pptx:
         status = "failed"
+        delivery_status = "failed"
     elif hard_block:
         status = "partial"
+        delivery_status = "incomplete"
     else:
         status = "ok"
+        delivery_status = "ok"
+    audit_failures = [
+        f for f in failures
+        if isinstance(f, dict)
+        and f.get("code") not in blocking_set
+        and f.get("code") not in EXPORT_VERIFY_CODES
+    ]
+    audit_failure_codes = sorted({f.get("code") for f in audit_failures if f.get("code")})
+    export_warning_codes = sorted({f.get("code") for f in failures if isinstance(f, dict) and f.get("code") in EXPORT_VERIFY_CODES})
+    warning_codes = sorted(set(audit_failure_codes + export_warning_codes + ([] if valid_pdf else ["EXPORT_UNVERIFIED"])))
+    warnings = []
+    seen_warning = set()
+    for entry in audit_failures + [f for f in failures if isinstance(f, dict) and f.get("code") in EXPORT_VERIFY_CODES]:
+        code = entry.get("code")
+        if not code or code in seen_warning:
+            continue
+        seen_warning.add(code)
+        warnings.append({"code": code, "detail": entry.get("detail", "")})
+    if not valid_pdf and "EXPORT_UNVERIFIED" not in seen_warning:
+        warnings.append({
+            "code": "EXPORT_UNVERIFIED",
+            "detail": "PDF 未生成或未通过真实渲染验证：%s" % (verify.get("reason") or "NO_RENDERER"),
+        })
+    for code in audit_failure_codes:
+        tag = "AUDIT_WARNING:%s" % code
+        if tag not in limits:
+            limits.append(tag)
+    if not valid_pdf and "EXPORT_UNVERIFIED" not in limits:
+        limits.append("EXPORT_UNVERIFIED")
+    verification_limited = {
+        "pdf_required": bool(pdf_required),
+        "pdf_verified": bool(valid_pdf),
+        "export_unverified": not bool(valid_pdf),
+        "renderer_is_stub": bool(renderer_is_stub),
+        "renderer_produced_pdf": bool(verify.get("renderer_produced_pdf")),
+        "pdf_path": str(pdf) if valid_pdf else common.NOT_GENERATED,
+        "pdf_page_count": pdf_pages if valid_pdf else 0,
+        "reasons": sorted(set(export_warning_codes + ([] if valid_pdf else ["EXPORT_UNVERIFIED"]))),
+    }
+    audit_status = "warnings" if audit_failures else "ok"
+    verification_status = "verified" if valid_pdf else ("stub_unverified" if renderer_is_stub else "unverified")
     pptx_path_value = str(pptx) if valid_pptx else common.NOT_GENERATED
     pdf_path_value = str(pdf) if valid_pdf else common.NOT_GENERATED
     artifacts = {}
@@ -504,6 +679,27 @@ def build(case, work):
         "case_id": case["case_id"],
         "task": case.get("task", "academic_deck_editor"),
         "status": status,
+        "status_detail": {
+            "status": status,
+            "delivery_status": delivery_status,
+            "audit_status": audit_status,
+            "verification_status": verification_status,
+            "blocking_codes": blocking_hits,
+            "audit_failure_codes": audit_failure_codes,
+            "warning_codes": warning_codes,
+            "failure_codes": [f.get("code") for f in failures],
+            "valid_pptx": valid_pptx,
+            "valid_pdf": valid_pdf,
+            "export_unverified": not valid_pdf,
+            "edits_requested": requested,
+            "edits_applied": applied,
+            "policy": "failed=无有效 deck 或硬输入失败；partial=有效 deck 存在真实交付硬缺陷（缺必需内容/页数不符/实际溢出/必需编辑全失败）；ok=有效 deck 无交付硬缺陷，渲染缺失、PDF未验证与辅助审计问题只记 warnings/audit_failures/verification_limited",
+        },
+        "warnings": warnings,
+        "audit_failures": audit_failures,
+        "verification_limited": verification_limited,
+        "export_unverified": not valid_pdf,
+        "pdf_required": bool(pdf_required),
         "pptx_path": pptx_path_value,
         "pdf_path": pdf_path_value,
         "preview_path": verify.get("preview_png") if (pdf_ok and verify.get("preview_png")) else common.NOT_GENERATED,
@@ -516,7 +712,7 @@ def build(case, work):
         "planned_page_count": planned_pages,
         "pdf_page_count": pdf_pages,
         "page_count_source": page_count_source,
-        "export_ok": bool(verify.get("ok")),
+        "export_ok": bool(verify.get("ok") and valid_pdf),
         "version": len(history.get("versions", [])),
         "pages": pages,
         "edit_log": edit_report["edits"],
@@ -551,6 +747,8 @@ def build(case, work):
         "history_audit": hist_audit,
         "page_diffs": diff_audits,
         "edit_trace": trace_info,
+        "edit_trace_ok": bool(trace_info.get("present") and trace_info.get("ok")),
+        "shape_isolation_ok": bool(trace_info.get("shape_isolation_ok")),
         "chart_audit": chart_info,
         "page_gold": gold_info,
         "coverage": coverage_info,

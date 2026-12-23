@@ -5,7 +5,7 @@
 返回：
     stdout 一行 JSON {ok, errors, checks}
 退出码：
-    0 通过；1 不通过（平台可用退出码判定，不能只看日志）
+    0 通过；1 不通过（调用方可用退出码判定，不能只看日志）
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ TYPE_MAP = {
     "null": type(None),
 }
 
-# required_fields 的期望类型（平台按 JSON 类型判缺失；null 一律视为缺失）。
+# required_fields 的期望类型（契约按 JSON 类型判缺失；null 一律视为缺失）。
 FIELD_TYPES = {
     "case_id": str,
     "status": str,
@@ -81,13 +81,13 @@ def guard(case, result_path, index_path=None):
     result = common.read_json(result_path)
     contract = case["output_contract"]
 
-    # 平台口径：required_fields 里存在但为 null 的键按缺失处理，因此这里
+    # 契约口径：required_fields 里存在但为 null 的键按缺失处理，因此这里
     # 既查存在性也查非空性；失败出口必须写显式占位（not_generated / 0 / []）。
     for field in contract["required_fields"]:
         if field not in result:
             errors.append("result.json 缺少字段 %s" % field)
         elif result[field] is None:
-            errors.append("字段 %s 为 null（平台按缺失处理；失败出口请写显式占位）" % field)
+            errors.append("字段 %s 为 null（契约按缺失处理；失败出口请写显式占位）" % field)
     for field, want in FIELD_TYPES.items():
         if field in result and result[field] is not None and not isinstance(result[field], want):
             errors.append("字段 %s 类型错误：期望 %s，实际 %s" % (field, want.__name__, type(result[field]).__name__))
@@ -114,7 +114,7 @@ def guard(case, result_path, index_path=None):
     if indices != list(range(1, len(pages) + 1)):
         errors.append("pages 索引必须从 1 连续编号，实际 %r" % indices)
 
-    # 页数语义（对齐官方契约）：顶层 page_count 是最终成稿页数，必须等于最终 PPTX
+    # 页数语义（对齐契约）：顶层 page_count 是最终成稿页数，必须等于最终 PPTX
     # 实际页数（仅 PDF 时取 PDF 实际页数）；planned_page_count 只记录计划页数。
     source_enum = contract.get("page_count_source_enum") or ["pptx", "pdf", "none"]
     planned = result.get("planned_page_count")
@@ -201,7 +201,24 @@ def guard(case, result_path, index_path=None):
     if "result_schema" in contract:
         validate_schema(result, contract["result_schema"], "result", errors)
 
-    return {"ok": not errors, "errors": errors, "checks": ["required_fields", "required_fields_non_null", "field_types", "enums", "page_keys", "paths", "artifacts", "anchors", "schema", "page_count_semantics"]}
+    status_detail = result.get("status_detail")
+    if isinstance(status_detail, dict):
+        if result.get("status") == "ok" and status_detail.get("blocking_codes"):
+            errors.append(
+                "status=ok 但 status_detail.blocking_codes 非空：%r" % (status_detail.get("blocking_codes"),)
+            )
+        delivery_status = status_detail.get("delivery_status")
+        if delivery_status is not None and delivery_status not in ("ok", "incomplete", "failed"):
+            errors.append("status_detail.delivery_status=%r 非法" % (delivery_status,))
+        audit_status = status_detail.get("audit_status")
+        if audit_status is not None and audit_status not in ("ok", "warnings"):
+            errors.append("status_detail.audit_status=%r 非法" % (audit_status,))
+        verification_status = status_detail.get("verification_status")
+        if verification_status is not None and verification_status not in ("verified", "unverified", "stub_unverified"):
+            errors.append("status_detail.verification_status=%r 非法" % (verification_status,))
+        # 有效成稿 + 审计/验证受限时允许 status=ok：只要求 ok 不带阻断码，不要求 warnings 为空。
+
+    return {"ok": not errors, "errors": errors, "checks": ["required_fields", "required_fields_non_null", "field_types", "enums", "page_keys", "paths", "artifacts", "anchors", "schema", "page_count_semantics", "delivery_audit_verification_split"]}
 
 
 def main():
